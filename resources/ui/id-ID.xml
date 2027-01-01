@@ -280,6 +280,7 @@ Tindakan ini menulis ke Coretax dan tidak dapat dibatalkan otomatis. Lanjutkan?<
   <string id="audit_program.error.document">Setiap baris Rencana Buku memerlukan Dokumen yang Dipinjam.</string>
   <string id="audit_program.error.detail">Setiap baris Detail Tujuan memerlukan Tujuan Kegiatan.</string>
   <string id="audit_program.error.uraian">Uraian pos tidak valid. Periksa kembali isian uraian.</string>
+  <string id="audit_program.error.conflict">Perubahan lokal bertentangan dengan data terbaru Coretax. Posting ditahan; periksa dan muat ulang data.</string>
   <string id="audit_program.error.size">Isi draf melebihi batas 2 MB.</string>
   <string id="audit_program.error.text">Isi draf memuat karakter teks yang tidak didukung.</string>
   <string id="audit_program.error.code">Pilihan referensi tidak dikenal pada daftar referensi saat ini. Pilih ulang nilai yang bersangkutan, atau jalankan Sync Data Coretax terlebih dahulu.</string>

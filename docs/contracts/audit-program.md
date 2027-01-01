@@ -761,10 +761,11 @@ successful sync then automatically runs the live form read again using the same
 case link. When the editor already held a committed live draft, the fresh live
 data becomes the new stale-write baseline and local progress is merged onto it:
 locally edited or added positions are preserved, locally deleted positions stay
-deleted, untouched positions take the fresh live rows, new live rows are
-appended, changed borrow-document and Detail Tujuan collections stay local while
-unchanged collections follow the fresh live data, and locked header fields come
-from the live record while an edited purpose is preserved. Staged Lampiran
+deleted, untouched positions take all fresh live rows including duplicate keys
+retained for operator repair, new live rows are appended, independent
+borrow-document and Detail Tujuan local/live changes merge while conflicting
+edits are refused without adopting the fresh live digest, and locked header
+fields come from the live record while an edited purpose is preserved. Staged Lampiran
 deletions are kept only when the exact row identity remains in the fresh live
 attachments. A reload after mapping recovery has no prior live provenance, so it
 just commits the fresh live draft. A failed, cancelled, or stopped automatic
@@ -868,13 +869,18 @@ baseline. Opening the Qt Audit Program window automatically loads the saved
 recovery draft for that scope into the editor and keeps it as pending recovery
 progress. A corrupt wrapper or a scope mismatch is refused with the fixed
 recovery error and the editor starts from fresh prefill without restoring that
-file. The next successful live load for the same scope merges the saved draft
-and its saved live baseline onto fresh Coretax data using the live-reload merge
-rules, then clears the pending recovery progress and makes the fresh live draft
-the new baseline. Loading a template clears pending recovery progress. A failed,
-cancelled or stopped live load keeps it. A confirmed posting that reaches
-`COMPLETE` clears pending recovery progress and removes the per-case recovery
-file; partial or failed posting keeps the file. **Simpan Template** still asks
+file. Before merging, the embedded case URL of the saved draft and of any saved
+baseline must match the verified live case; a mismatch is refused without
+consuming the recovery file or enabling posting. The next successful live load
+for the same scope merges the saved draft and its saved live baseline onto fresh
+Coretax data using the live-reload merge rules, then clears the pending recovery
+progress and makes the fresh live draft the new baseline. Loading a template
+clears pending recovery progress. A failed, cancelled or stopped live load keeps
+it. A confirmed posting that reaches `COMPLETE` clears pending recovery progress
+and removes the per-case recovery file; if removal fails, a sibling `.obsolete`
+marker records the obsolete bytes so reopening cannot replay those saved edits
+over the posted form, and a later local save clears the marker. Partial or
+failed posting keeps the file. **Simpan Template** still asks
 for a JSON file destination. Legacy Tk keeps its file picker. Synthetic tests cover form-load and
 routing validation, payload construction and mapping refusals, seven-tab
 section layout, linked Pos-pos/Program Uraian rows, readable Pos SPT and

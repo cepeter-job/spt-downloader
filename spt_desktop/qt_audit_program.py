@@ -11,11 +11,12 @@ from PySide6.QtWidgets import (
 
 from .audit_program import (
     AuditDetail, AuditDocument, AuditDraft, AuditDraftError, AuditPosition, borrow_document_label,
-    borrow_document_options, catalog_digest, draft_to_record, duplicate_position_key, load_local_draft,
-    load_packet_draft, load_packet_lampirans, load_template, local_draft_path, merge_live_reload,
-    next_free_position, position_choice_options, position_label, reconcile_draft_catalog,
-    resolve_borrow_document, resolve_position_value, save_local_draft, save_template,
-    validate_case_url, validate_detail, validate_document, validate_draft, validate_position,
+    borrow_document_options, catalog_digest, clear_local_draft, draft_to_record,
+    duplicate_position_key, load_local_draft, load_packet_draft, load_packet_lampirans,
+    load_template, local_draft_path, merge_live_reload, next_free_position,
+    position_choice_options, position_label, reconcile_draft_catalog, resolve_borrow_document,
+    resolve_position_value, save_local_draft, save_template, validate_case_url,
+    validate_detail, validate_document, validate_draft, validate_position,
     validate_return_type, validate_template, working_paper_spec,
 )
 from .audit_program_api import AuditProgramRefused, valid_upload_fields
@@ -38,11 +39,15 @@ _STOP_TEXT = {
 }
 _ERRORS = frozenset({
     'case', 'version', 'purpose', 'period', 'papers', 'position', 'code', 'position_format',
-    'mapping', 'duplicate', 'document', 'detail', 'size', 'text', 'uraian',
+    'mapping', 'duplicate', 'document', 'detail', 'size', 'text', 'uraian', 'conflict',
 })
 
 
 def _merge_live_progress(current, baseline, live, catalog):
+    if current is None or current.case_url != live.case_url:
+        raise AuditDraftError('case')
+    if baseline is not None and baseline.case_url != live.case_url:
+        raise AuditDraftError('case')
     if baseline is None:
         baseline = replace(
             current, purpose='', positions=(), business_process='',
@@ -83,30 +88,34 @@ class _AuditLayout:
         self.close_workspace = False
         self.buttons, self._tables, self._row_buttons = {}, {}, {}
         self._build()
-        restored = None
-        recovery_error = False
-        try:
-            restored = load_local_draft(
-                self.local_draft_path, **self._local_scope(), catalog=self._catalog)
-        except (OSError, ValueError):
-            recovery_error = True
-        if restored is not None:
-            draft, baseline = restored
-            self._recovery_progress = (draft, baseline)
-            self._live_baseline = baseline
-            self._populate(draft)
-        else:
-            self._populate(AuditDraft(
-                document_version=self._catalog['document_versions']['Normal'],
-                purpose=self._catalog['audit_purposes']['COMPLIANCE'],
-                period_start=f'{scope.year}-01', period_end=f'{scope.year}-12',
-                working_papers=tuple(self._catalog['working_papers'].values()),
-            ))
+        restored, recovery_error = self._restore_or_init_draft(scope)
         self._apply_state()
         if restored is not None:
             self.status.setText(copy_text('audit_program.local_recovered'))
         elif recovery_error:
             self.status.setText(copy_text('audit_program.error.recovery'))
+
+    def _restore_or_init_draft(self, scope):
+        try:
+            restored = load_local_draft(
+                self.local_draft_path, **self._local_scope(), catalog=self._catalog)
+        except AuditDraftError:
+            return None, True
+        except OSError:
+            return None, True
+        if restored is not None:
+            draft, baseline = restored
+            self._recovery_progress = (draft, baseline)
+            self._live_baseline = baseline
+            self._populate(draft)
+            return restored, False
+        self._populate(AuditDraft(
+            document_version=self._catalog['document_versions']['Normal'],
+            purpose=self._catalog['audit_purposes']['COMPLIANCE'],
+            period_start=f'{scope.year}-01', period_end=f'{scope.year}-12',
+            working_papers=tuple(self._catalog['working_papers'].values()),
+        ))
+        return None, False
 
     def _local_scope(self):
         return {
@@ -532,8 +541,11 @@ class _AuditLocalDraft:
                 save_local_draft(
                     self.local_draft_path, draft, baseline=baseline,
                     catalog=catalog, **self._local_scope())
-        except (OSError, ValueError) as error:
+        except AuditDraftError as error:
             self._set_error(error, 'audit_program.error.save')
+            return
+        except OSError:
+            self.status.setText(copy_text('audit_program.error.save'))
             return
         if not template and (self._recovery_progress is not None
                              or not self._state.live_loaded):
@@ -556,8 +568,11 @@ class _AuditLocalDraft:
             return
         try:
             draft = load_template(Path(path), catalog=self._catalog)
-        except (OSError, ValueError) as error:
+        except AuditDraftError as error:
             self._set_error(error, 'audit_program.error.template_load')
+            return
+        except OSError:
+            self.status.setText(copy_text('audit_program.error.template_load'))
             return
 
         def apply():
@@ -923,7 +938,11 @@ class AuditProgramDialog(_AuditLayout, _AuditRows, _AuditRowEditors, _AuditLocal
 
     def _commit_loaded_draft(self, draft, digest, overlay, url, pending, closing):
         live_draft = draft
-        draft, auto_reload, recovered = self._load_progress(live_draft, url, pending)
+        try:
+            draft, auto_reload, recovered = self._load_progress(live_draft, url, pending)
+        except AuditDraftError as error:
+            self._set_error(error, 'audit_program.error.load')
+            return
         prior_deletions = list(self._deletions)
         self._draft_catalog = self._catalog
         if auto_reload:
@@ -956,10 +975,7 @@ class AuditProgramDialog(_AuditLayout, _AuditRows, _AuditRowEditors, _AuditLocal
             self._live_attachments = self._visible_attachments
             self._deletions.clear()
             self._show_rows()
-            try:
-                self.local_draft_path.unlink(missing_ok=True)
-            except OSError:
-                pass
+            clear_local_draft(self.local_draft_path)
         elif (status in ('COMPLETE', 'PARTIAL', 'ERROR')
               or (status == 'CANCELLED' and self._write_confirmed)
               or (status == 'BLOCKED' and (code in ('audit_program.post_stale', 'audit_program.upload_stale')

@@ -908,8 +908,64 @@ def test_merge_live_reload_preserves_local_progress_and_adopts_fresh_rows():
         ('EWS_SDT_SD_TOT01_ACC04', 'Local add'),
         ('EWS_SDT_SD_TOT01_ACC05', 'Live add'),
     ]
-    assert merged.documents_to_borrow == (AuditDocument('Local document'),)
+    assert merged.documents_to_borrow == (
+        AuditDocument('Local document'), AuditDocument('Live document'))
     assert merged.detail_rows == (AuditDetail('Live detail', '', ''),)
+
+
+def test_merge_live_reload_preserves_fresh_duplicate_positions_in_order():
+    from dataclasses import replace
+
+    from spt_desktop.audit_program import merge_live_reload
+
+    baseline = draft()
+    position = baseline.positions[0]
+    for procedures in (('Fresh one', 'Fresh two'), ('Fresh two', 'Fresh one')):
+        live = replace(baseline, positions=tuple(
+            replace(position, procedure=procedure) for procedure in procedures))
+        merged = merge_live_reload(baseline, baseline, live)
+        assert [item.procedure for item in merged.positions] == list(procedures)
+
+
+def test_merge_live_reload_merges_collection_changes_and_refuses_conflicts():
+    from dataclasses import replace
+
+    from spt_desktop.audit_program import AuditDetail, AuditDraftError, merge_live_reload
+
+    baseline = replace(
+        draft(),
+        documents_to_borrow=(AuditDocument('Base document'),),
+        detail_rows=(AuditDetail('Base purpose', '', 'Base procedure'),),
+    )
+    current = replace(
+        baseline,
+        documents_to_borrow=(AuditDocument('Base document', 'Local remark'),),
+        detail_rows=(AuditDetail('Base purpose', '', 'Local procedure'),),
+    )
+    live = replace(
+        baseline,
+        documents_to_borrow=(
+            AuditDocument('Base document'), AuditDocument('Live document')),
+        detail_rows=(
+            AuditDetail('Base purpose', '', 'Base procedure'),
+            AuditDetail('Live purpose', '', 'Live procedure'),
+        ),
+    )
+    merged = merge_live_reload(current, baseline, live)
+    assert merged.documents_to_borrow == (
+        AuditDocument('Base document', 'Local remark'), AuditDocument('Live document'))
+    assert merged.detail_rows == (
+        AuditDetail('Base purpose', '', 'Local procedure'),
+        AuditDetail('Live purpose', '', 'Live procedure'),
+    )
+
+    conflict = replace(
+        baseline,
+        documents_to_borrow=(AuditDocument('Base document', 'Live remark'),),
+        detail_rows=(AuditDetail('Base purpose', '', 'Live procedure'),),
+    )
+    with pytest.raises(AuditDraftError, match='conflict'):
+        merge_live_reload(current, baseline, conflict)
 
 
 def test_local_draft_store_is_per_case_scope_bound_and_round_trips(tmp_path):
@@ -980,3 +1036,33 @@ def test_local_draft_store_baseline_allows_no_positions_and_duplicates(tmp_path)
     save_local_draft(path, original, baseline=duplicate_baseline, **scope)
     _loaded, loaded_baseline = load_local_draft(path, **scope)
     assert loaded_baseline.positions == duplicate_baseline.positions
+
+
+def test_clear_local_draft_marks_unremovable_file_obsolete_and_blocks_replay(
+        tmp_path, monkeypatch):
+    from pathlib import Path
+
+    from spt_desktop.audit_program import (
+        clear_local_draft, load_local_draft, local_draft_path, save_local_draft,
+    )
+
+    scope = {'npwp': '0000000000000000', 'year': '2025', 'case_number': 'SYN-A'}
+    path = local_draft_path(tmp_path, **scope)
+    save_local_draft(path, draft(), **scope)
+    original_unlink = Path.unlink
+
+    def locked_unlink(self, *args, **kwargs):
+        if self == path:
+            raise PermissionError('locked')
+        return original_unlink(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, 'unlink', locked_unlink)
+    clear_local_draft(path)
+    assert path.exists()
+    marker = path.with_name(path.name + '.obsolete')
+    assert marker.exists()
+    assert load_local_draft(path, **scope) is None
+
+    save_local_draft(path, draft(), **scope)
+    loaded, _baseline = load_local_draft(path, **scope)
+    assert loaded == draft()

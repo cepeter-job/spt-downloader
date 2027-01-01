@@ -2936,6 +2936,130 @@ def test_qt_audit_post_complete_removes_local_recovery_file(loaded_qt_audit):
     assert dialog._recovery_progress is None
 
 
+@pytest.mark.parametrize('mismatch', ['draft', 'baseline'])
+def test_qt_audit_recovery_rejects_embedded_case_url_mismatch(loaded_qt_audit, mismatch):
+    from dataclasses import replace
+
+    from spt_desktop.audit_program import save_local_draft
+    from spt_desktop.ui_copy import copy_text
+
+    dialog, controller = loaded_qt_audit
+    window = dialog.parentWidget()
+    baseline = dialog._snapshot()
+    other_url = baseline.case_url[:-1] + '2'
+    saved_draft = replace(baseline, case_url=other_url) if mismatch == 'draft' else baseline
+    saved_baseline = (
+        replace(baseline, case_url=other_url) if mismatch == 'baseline' else baseline)
+    save_local_draft(
+        dialog.local_draft_path, saved_draft, baseline=saved_baseline,
+        npwp=dialog.scope.npwp, year=dialog.scope.year,
+        case_number=dialog.scope.case_number, catalog=controller.catalog)
+    path = dialog.local_draft_path
+    dialog.reject()
+    window._show_audit_program()
+    reopened = window._tool_dialog
+    assert reopened is not None
+    assert reopened.status.text() == copy_text('audit_program.local_recovered')
+    reopened.buttons['load'].click()
+    _finish_audit_lookup(controller, [_audit_case_row(controller)])
+    controller.request('audit_program', 'f' * 32)
+    controller.finish('COMPLETE')
+    assert reopened.status.text() == copy_text('audit_program.error.case')
+    assert reopened._recovery_progress is not None
+    assert path.exists()
+    assert not reopened.buttons['post'].isEnabled()
+    assert not reopened._state.live_loaded
+
+
+def test_qt_audit_recovery_rejects_changed_lookup_case_url(loaded_qt_audit):
+    from spt_desktop.audit_program import catalog_digest, save_local_draft
+    from spt_desktop.ui_copy import copy_text
+
+    dialog, controller = loaded_qt_audit
+    baseline = dialog._snapshot()
+    save_local_draft(
+        dialog.local_draft_path, baseline, baseline=baseline,
+        npwp=dialog.scope.npwp, year=dialog.scope.year,
+        case_number=dialog.scope.case_number, catalog=controller.catalog)
+    path = dialog.local_draft_path
+    window = dialog.parentWidget()
+    dialog.reject()
+
+    other_url = baseline.case_url[:-1] + '2'
+    controller.packets['audit_program_save'] = dict(
+        controller.packets['audit_program_save'], case_url=other_url)
+    load = controller.packets['audit_program']
+    controller.packets['audit_program'] = dict(
+        load, draft=dict(load['draft'], case_url=other_url),
+        catalog_digest=catalog_digest(controller.catalog))
+    window._show_audit_program()
+    reopened = window._tool_dialog
+    assert reopened is not None
+    assert reopened.status.text() == copy_text('audit_program.local_recovered')
+    reopened.buttons['load'].click()
+    _finish_audit_lookup(controller, [_audit_case_row(controller)])
+    controller.request('audit_program', 'f' * 32)
+    controller.finish('COMPLETE')
+    assert reopened.status.text() == copy_text('audit_program.error.case')
+    assert reopened._recovery_progress is not None
+    assert path.exists()
+    assert not reopened._state.live_loaded
+
+
+def test_qt_audit_post_complete_locked_recovery_is_not_replayed(loaded_qt_audit, monkeypatch):
+    from dataclasses import replace
+    from pathlib import Path
+
+    from PySide6.QtWidgets import QMessageBox
+
+    from spt_desktop.ui_copy import copy_text
+
+    dialog, controller = loaded_qt_audit
+    baseline = dialog._snapshot()
+    progress = replace(
+        baseline,
+        positions=(replace(baseline.positions[0], procedure='Stale local B'),))
+    dialog._draft = progress
+    dialog._show_rows()
+    dialog.buttons['save'].click()
+    dialog.prompt.button(QMessageBox.StandardButton.Ok).click()
+    path = dialog.local_draft_path
+    original_unlink = Path.unlink
+
+    def locked_unlink(self, *args, **kwargs):
+        if self == path:
+            raise PermissionError('locked')
+        return original_unlink(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, 'unlink', locked_unlink)
+    dialog.buttons['post'].click()
+    controller.request('audit_program_save', 'a' * 32)
+    dialog.prompt.button(QMessageBox.StandardButton.Yes).click()
+    controller.finish('COMPLETE')
+    assert path.exists()
+    assert path.with_name(path.name + '.obsolete').exists()
+
+    window = dialog.parentWidget()
+    dialog.reject()
+    window._show_audit_program()
+    reopened = window._tool_dialog
+    assert reopened is not None
+    assert reopened._recovery_progress is None
+    assert reopened.status.text() != copy_text('audit_program.local_recovered')
+    assert not reopened._snapshot().positions
+
+    load = controller.packets['audit_program']
+    live_position = dict(load['draft']['positions'][0], procedure='Fresh live C')
+    controller.packets['audit_program'] = dict(
+        load, draft=dict(load['draft'], positions=[live_position]))
+    reopened.buttons['load'].click()
+    _finish_audit_lookup(controller, [_audit_case_row(controller)])
+    controller.request('audit_program', 'f' * 32)
+    controller.finish('COMPLETE')
+    reopened.prompt.accept()
+    assert reopened._snapshot().positions[0].procedure == 'Fresh live C'
+
+
 @pytest.fixture
 def qt():
     if os.environ.get('SPT_QT_TEST_REQUIRED') != '1':

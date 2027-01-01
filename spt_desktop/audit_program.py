@@ -46,6 +46,7 @@ _LOCAL_DRAFT_DIR = 'audit-program-drafts'
 _LOCAL_DRAFT_FORMAT = 'spt-audit-program-local-draft'
 _LOCAL_DRAFT_VERSION = 1
 _LOCAL_DRAFT_MAX_BYTES = _MAX_DRAFT_BYTES * 3
+_LOCAL_OBSOLETE_SUFFIX = '.obsolete'
 _SCHEMA_VERSION = 2
 _V1_SCHEMA_VERSION = 1
 
@@ -600,51 +601,103 @@ def draft_to_record(draft: AuditDraft, *, require_positions: bool = True,
     return record
 
 
+def _position_groups(positions, catalog):
+    groups = {}
+    order = []
+    for position in positions:
+        key = duplicate_position_key(position, catalog)
+        if key not in groups:
+            groups[key] = []
+            order.append(key)
+        groups[key].append(position)
+    return {key: tuple(rows) for key, rows in groups.items()}, order
+
+
+def _merge_position_group(base, current, live):
+    if current == base:
+        return live
+    return current
+
+
+def _collection_groups(rows, key):
+    groups = {}
+    order = []
+    for row in rows:
+        item_key = key(row)
+        if item_key not in groups:
+            groups[item_key] = []
+            order.append(item_key)
+        groups[item_key].append(row)
+    return {item_key: tuple(items) for item_key, items in groups.items()}, order
+
+
+def _merge_collection(base, current, live, key):
+    if current == live:
+        return current
+    if current == base:
+        return live
+    if live == base:
+        return current
+    base_groups, base_order = _collection_groups(base, key)
+    current_groups, current_order = _collection_groups(current, key)
+    live_groups, live_order = _collection_groups(live, key)
+    order = []
+    seen = set()
+    for item_key in (*current_order, *live_order, *base_order):
+        if item_key not in seen:
+            seen.add(item_key)
+            order.append(item_key)
+    merged = []
+    for item_key in order:
+        base_rows = base_groups.get(item_key, ())
+        current_rows = current_groups.get(item_key, ())
+        live_rows = live_groups.get(item_key, ())
+        if current_rows == base_rows:
+            chosen = live_rows
+        elif live_rows == base_rows:
+            chosen = current_rows
+        elif current_rows == live_rows:
+            chosen = current_rows
+        else:
+            raise AuditDraftError('conflict')
+        merged.extend(chosen)
+    return tuple(merged)
+
+
 def merge_live_reload(current, baseline, live, catalog=None) -> AuditDraft:
     """Merge local editor progress onto fresh live data after catalog reload.
 
-    Positions keep local additions and edits while untouched rows follow the
-    fresh live record; locally deleted rows stay deleted. Borrow documents and
-    Detail Tujuan rows keep the local collection only when the operator
-    changed it relative to the loaded baseline. Locked header fields always
-    come from the live record, while an edited purpose is preserved.
+    Positions keep local additions and edits while untouched rows adopt all
+    fresh live rows, including duplicate keys kept for operator repair; locally
+    deleted rows stay deleted. Borrow documents and Detail Tujuan rows merge
+    independent local and live changes and refuse conflicting edits instead of
+    replacing one side. Locked header fields always come from the live record,
+    while an edited purpose is preserved.
     """
     purpose = live.purpose if current.purpose == baseline.purpose else current.purpose
-    base_positions = {
-        duplicate_position_key(position, catalog): position
-        for position in baseline.positions
-    }
-    live_positions = {
-        duplicate_position_key(position, catalog): position
-        for position in live.positions
-    }
+    base_positions, _ = _position_groups(baseline.positions, catalog)
+    live_positions, live_order = _position_groups(live.positions, catalog)
+    current_positions, current_order = _position_groups(current.positions, catalog)
     positions = []
-    seen = set()
-    for position in current.positions:
-        key = duplicate_position_key(position, catalog)
-        if key in base_positions and base_positions[key] == position:
-            if key in live_positions:
-                positions.append(live_positions[key])
-            seen.add(key)
-        elif key not in seen:
-            positions.append(position)
-            seen.add(key)
-    for position in live.positions:
-        key = duplicate_position_key(position, catalog)
-        if key not in seen and key not in base_positions:
-            positions.append(position)
-            seen.add(key)
-    local_documents = current.documents_to_borrow != baseline.documents_to_borrow
-    local_details = current.detail_rows != baseline.detail_rows
+    for key in current_order:
+        positions.extend(_merge_position_group(
+            base_positions.get(key, ()), current_positions[key],
+            live_positions.get(key, ())))
+    for key in live_order:
+        if key not in current_positions and key not in base_positions:
+            positions.extend(live_positions[key])
     local_business = current.business_process != baseline.business_process
     local_attachments = current.attachments != baseline.attachments
     return replace(
         live,
         purpose=purpose,
         positions=tuple(positions),
-        documents_to_borrow=(
-            current.documents_to_borrow if local_documents else live.documents_to_borrow),
-        detail_rows=current.detail_rows if local_details else live.detail_rows,
+        documents_to_borrow=_merge_collection(
+            baseline.documents_to_borrow, current.documents_to_borrow,
+            live.documents_to_borrow, lambda document: document.document),
+        detail_rows=_merge_collection(
+            baseline.detail_rows, current.detail_rows, live.detail_rows,
+            lambda detail: detail.purpose),
         business_process=current.business_process if local_business else live.business_process,
         attachments=current.attachments if local_attachments else live.attachments,
     )
@@ -1213,6 +1266,64 @@ def save_local_draft(path: Path, draft: AuditDraft, *, npwp, year, case_number,
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     _write_record(path, document, limit=_LOCAL_DRAFT_MAX_BYTES)
+    marker = _local_obsolete_marker(path)
+    if marker.exists():
+        try:
+            marker.unlink()
+        except OSError:
+            diagnostics.record('audit_program.local_draft_cleanup_failed', level='WARNING')
+            try:
+                marker.write_text('stale\n', encoding='utf-8')
+            except OSError:
+                diagnostics.record('audit_program.local_draft_cleanup_failed', level='WARNING')
+
+
+def _local_obsolete_marker(path: Path) -> Path:
+    path = Path(path)
+    return path.with_name(path.name + _LOCAL_OBSOLETE_SUFFIX)
+
+
+def _mark_local_draft_obsolete(path: Path, marker: Path) -> None:
+    try:
+        token = hashlib.sha256(Path(path).read_bytes()).hexdigest()
+    except OSError:
+        token = 'obsolete'
+    try:
+        marker.write_text(token + '\n', encoding='utf-8')
+    except OSError:
+        diagnostics.record('audit_program.local_draft_cleanup_failed', level='WARNING')
+    else:
+        diagnostics.record('audit_program.local_draft_marked_obsolete', level='WARNING')
+
+
+def _local_marker_token(marker: Path):
+    if not marker.exists():
+        return None
+    try:
+        return marker.read_text(encoding='utf-8').strip()
+    except OSError:
+        diagnostics.record('audit_program.local_draft_cleanup_failed', level='WARNING')
+        return 'obsolete'
+
+
+def _unlink_local_marker(marker: Path) -> None:
+    try:
+        marker.unlink(missing_ok=True)
+    except OSError:
+        diagnostics.record('audit_program.local_draft_cleanup_failed', level='WARNING')
+
+
+def clear_local_draft(path: Path) -> None:
+    """Remove one recovery draft; if removal fails mark it non-replayable."""
+    path = Path(path)
+    marker = _local_obsolete_marker(path)
+    try:
+        path.unlink(missing_ok=True)
+    except OSError:
+        diagnostics.record('audit_program.local_draft_cleanup_failed', level='WARNING')
+        _mark_local_draft_obsolete(path, marker)
+        return
+    _unlink_local_marker(marker)
 
 
 def _embedded_draft_record(record, entries, *, require_positions=True,
@@ -1234,11 +1345,22 @@ def load_local_draft(path: Path, *, npwp, year, case_number, catalog=None):
     """Load one scope-checked recovery draft, returning (draft, baseline)."""
     scope = _local_scope(npwp, year, case_number)
     entries = load_bundled_catalog() if catalog is None else catalog
+    path = Path(path)
+    marker = _local_obsolete_marker(path)
+    marker_token = _local_marker_token(marker)
     try:
-        with Path(path).open('rb') as stream:
+        with path.open('rb') as stream:
             payload = stream.read(_LOCAL_DRAFT_MAX_BYTES + 1)
     except FileNotFoundError:
+        if marker_token is not None:
+            _unlink_local_marker(marker)
         return None
+    if marker_token is not None:
+        digest = hashlib.sha256(payload).hexdigest()
+        if marker_token in ('obsolete', digest):
+            clear_local_draft(path)
+            return None
+        _unlink_local_marker(marker)
     if len(payload) > _LOCAL_DRAFT_MAX_BYTES:
         raise AuditDraftError('size')
     try:

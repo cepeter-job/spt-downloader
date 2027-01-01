@@ -69,7 +69,8 @@ EVENTS = frozenset({
     'audit_program.routing_call', 'audit_program.reference_call',
     'audit_program.catalog_read_failed', 'audit_program.catalog_entry_skipped',
     'audit_program.catalog_section_failed', 'audit_program.data_shape_drift',
-    'audit_program.draft_catalog_mismatch',
+    'audit_program.draft_catalog_mismatch', 'audit_program.local_draft_cleanup_failed',
+    'audit_program.local_draft_marked_obsolete',
 })
 # Reviewed generic dropdown captions only. Never accept a saved caption or a
 # DOM string as evidence that it is safe to record.
