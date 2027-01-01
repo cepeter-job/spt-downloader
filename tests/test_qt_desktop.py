@@ -2745,6 +2745,47 @@ def test_qt_audit_detail_and_borrow_rows_round_trip_in_local_files(loaded_qt_aud
     assert len(controller.starts) == 1
 
 
+def test_apply_theme_installs_material_light_blue_brand_style(qt):
+    from spt_desktop.ui_style import apply_theme
+
+    previous_style = qt.style()
+    previous_stylesheet = qt.styleSheet()
+    try:
+        apply_theme(qt)
+        stylesheet = qt.styleSheet()
+        assert '#0b66b4' in stylesheet
+        assert 'QPushButton' in stylesheet
+        assert f'font-family: "{qt.font().family()}"' in stylesheet
+        star = stylesheet[stylesheet.index('* {'):stylesheet.index('}', stylesheet.index('* {'))]
+        assert 'font-size' not in star
+        assert 'Roboto' not in star
+        assert qt.style().objectName() == 'Fusion'
+    finally:
+        qt.setStyleSheet(previous_stylesheet)
+        qt.setStyle(previous_style)
+
+
+def test_apply_theme_keeps_widget_point_sizes_visible(qt):
+    from PySide6.QtGui import QFontInfo
+    from PySide6.QtWidgets import QLabel
+    from spt_desktop.ui_style import apply_theme
+
+    previous_style = qt.style()
+    previous_stylesheet = qt.styleSheet()
+    try:
+        apply_theme(qt)
+        label = QLabel('contact')
+        font = label.font()
+        font.setPointSize(12)
+        label.setFont(font)
+        label.show()
+        qt.processEvents()
+        assert QFontInfo(label.font()).pointSize() == 12
+    finally:
+        qt.setStyleSheet(previous_stylesheet)
+        qt.setStyle(previous_style)
+
+
 @pytest.fixture
 def qt():
     if os.environ.get('SPT_QT_TEST_REQUIRED') != '1':

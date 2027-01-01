@@ -101,3 +101,15 @@ def test_lock_updater_cli_has_no_executable_override(locks):
     with pytest.raises(SystemExit) as error:
         updater.main(['--check', '--uv', 'synthetic-tool'])
     assert error.value.code == 2
+
+
+def test_desktop_qt_lock_pins_the_gui_only_theme_stack():
+    root = Path(__file__).resolve().parents[1]
+    lock = (root / 'locks' / 'desktop-qt-windows.txt').read_text(encoding='utf-8')
+    lines = lock.splitlines()
+    for pin in ('pyside6-essentials==6.12.1', 'shiboken6==6.12.1', 'qt-material==2.17',
+                'jinja2==3.1.6', 'markupsafe==3.0.4'):
+        index = lines.index(pin)
+        assert lines[index + 1].strip().startswith('--hash=sha256:')
+    runtime = (root / 'locks' / 'runtime.txt').read_text(encoding='utf-8')
+    assert not any(name in runtime for name in ('qt-material', 'jinja2', 'markupsafe'))
