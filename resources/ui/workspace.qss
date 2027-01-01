@@ -16,12 +16,11 @@ QFrame[panel="upload"] {
     background: #fff7e5; border: 1px solid #d4a34a; border-radius: 8px;
 }
 QFrame[panel="upload"] QLabel { color: #693e00; }
+/* Geometry only: the qt-material base owns colors and borders, the workspace
+   contracts own button and combo metrics. */
 QWidget#workspaceShell QPushButton, QWidget#workspaceShell QComboBox {
-    background: #ffffff; color: #132238; border: 1px solid #8699af;
-    border-radius: 4px; padding: 5px 9px;
+    padding: 5px 9px;
 }
-QWidget#workspaceShell QPushButton:hover { background: #e9f1fa; }
-QWidget#workspaceShell QPushButton:pressed { background: #d6e5f6; }
 QWidget#workspaceShell QPushButton[role="download"] {
     background: #0b66b4; color: #ffffff; border-color: #0b66b4; font-weight: bold;
 }
@@ -40,9 +39,6 @@ QWidget#workspaceShell QPushButton:focus, QWidget#workspaceShell QComboBox:focus
     border: 2px solid #043f78; padding: 4px 8px;
 }
 QWidget#workspaceShell QPushButton[role="generator"]:focus { padding: 9px 11px; }
-QWidget#workspaceShell QPushButton:disabled, QWidget#workspaceShell QComboBox:disabled {
-    background: #edf0f4; color: #536173; border-color: #c5ced9;
-}
 QWidget#workspaceShell QPushButton[role="consolidation"]:disabled {
     background: #fbe9e8; color: #8b272c; border-color: #b25a61;
 }
@@ -76,14 +72,6 @@ QWidget#workspaceShell QLabel[resultStatus="complete"] {
 }
 QWidget#workspaceShell QLabel[resultStatus="partial"] {
     background: #fff2d8; color: #693e00; border-color: #d4a34a;
-}
-QWidget#workspaceShell QLineEdit {
-    background: #ffffff; color: #132238; border: 1px solid #8699af;
-    border-radius: 4px; padding: 4px;
-}
-QWidget#workspaceShell QListWidget {
-    background: #ffffff; color: #132238; border: 0;
-    selection-background-color: #d6e5f6; selection-color: #132238;
 }
 QWidget#workspaceShell QListWidget:focus { border: 2px solid #043f78; }
 QWidget#workspaceShell QListWidget::item { padding: 4px 0; }

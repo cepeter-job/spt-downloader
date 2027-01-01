@@ -2756,6 +2756,40 @@ def _current_style_key():
     return 'Fusion'
 
 
+def test_workspace_qss_is_scoped_to_domain_rules():
+    qss = (Path(__file__).resolve().parents[1] / 'resources' / 'ui'
+           / 'workspace.qss').read_text(encoding='utf-8')
+    # Generic control chrome moved to the qt-material base; only the geometry
+    # padding rule remains for generic workspace controls.
+    for removed in (
+            'background: #ffffff; color: #132238; border: 1px solid #8699af;',
+            'QPushButton:hover {',
+            'QPushButton:pressed {',
+            'QPushButton:disabled, QWidget#workspaceShell QComboBox:disabled {',
+            'background: #edf0f4; color: #536173; border-color: #c5ced9;',
+            'QLineEdit {',
+            'QWidget#workspaceShell QListWidget {',
+    ):
+        assert removed not in qss
+    for kept in (
+            'padding: 5px 9px;',
+            'QPushButton[role="download"]',
+            'QPushButton[role="consolidation"]',
+            'QPushButton[role="generator"]',
+            'auditState="eligible"',
+            'auditState="blocked"',
+            'resumeState="eligible"',
+            'resumeState="blocked"',
+            'resultStatus="partial"',
+            'resultStatus="receipt"',
+            'panel="upload"',
+            'panel="dock"',
+            'QPushButton:focus, QWidget#workspaceShell QComboBox:focus',
+            'QListWidget::item',
+    ):
+        assert kept in qss
+
+
 def test_apply_theme_installs_material_light_blue_brand_style(qt):
     from PySide6.QtWidgets import QStyleFactory
     from spt_desktop.ui_style import apply_theme
@@ -2771,6 +2805,7 @@ def test_apply_theme_installs_material_light_blue_brand_style(qt):
         star = stylesheet[stylesheet.index('* {'):stylesheet.index('}', stylesheet.index('* {'))]
         assert 'font-size' not in star
         assert 'Roboto' not in star
+        assert 'text-transform' not in stylesheet
         # Qt wraps the Fusion base requested by apply_theme in a stylesheet
         # style once the application stylesheet exists.
         assert qt.style().metaObject().className() == 'QStyleSheetStyle'

@@ -107,7 +107,7 @@ def _strip_universal_font_size(stylesheet: str) -> str:
     return stylesheet[:start] + stripped + stylesheet[end:]
 ```
 
-`apply_theme(application)`: import `PySide6.QtWidgets` first, then `from qt_material import build_stylesheet`; call `application.setStyle('Fusion')`; build with `theme='light_blue.xml'` and `extra={'primaryColor': '#0b66b4', 'font_family': f'"{application.font().family()}"', 'density_scale': '0'}`; strip the universal font-size; `application.setStyleSheet(result)`. Add `import re` at module top.
+`apply_theme(application)`: import `PySide6.QtWidgets` first, then `from qt_material import build_stylesheet`; call `application.setStyle('Fusion')`; build with `theme='light_blue.xml'` and `extra={'primaryColor': '#0b66b4', 'font_family': f'"{application.font().family()}"', 'density_scale': '0'}`; strip the universal font-size, every positive fixed `height: NNpx` (qt-material pins control heights; the workspace contracts own metrics) and every `text-transform` (id-ID.xml owns rendered copy); `application.setStyleSheet(result)`. Add `import re` at module top.
 
 - [ ] **Step 5: Verify via CI**
 
@@ -176,7 +176,7 @@ In `tests/test_qt_desktop.py`, add a text-level test on `resources/ui/workspace.
 
 - [ ] **Step 2: Trim the file**
 
-Delete from `resources/ui/workspace.qss`: the generic `QWidget#workspaceShell QPushButton, QWidget#workspaceShell QComboBox` block, generic `:hover`/`:pressed`/`:disabled` blocks, the generic `QLineEdit` block, and the `QListWidget` background/border/selection lines (keep `QListWidget::item` padding and the focus border rule). Keep everything listing a `[role=]`, `[panel=]`, `[auditState=]`, `[resumeState=]`, `[resultStatus=]` selector, plus labels/cards/focus rings. Widget-level sheets still override the app theme, so the workspace domain look is unchanged where it is domain-owned; generic controls now render via qt-material.
+Delete from `resources/ui/workspace.qss`: the generic `QWidget#workspaceShell QPushButton, QWidget#workspaceShell QComboBox` chrome (colors/borders), generic `:hover`/`:pressed`/`:disabled` blocks, the generic `QLineEdit` block, and the `QListWidget` background/border/selection lines (keep `QListWidget::item` padding and the focus border rule). Re-add one geometry-only rule `QWidget#workspaceShell QPushButton, QWidget#workspaceShell QComboBox { padding: 5px 9px; }` so workspace control metrics match the pre-theme layout contracts (qt-material's fixed heights are stripped globally by `apply_theme`). Keep everything listing a `[role=]`, `[panel=]`, `[auditState=]`, `[resumeState=]`, `[resultStatus=]` selector, plus labels/cards/focus rings. Widget-level sheets still override the app theme, so the workspace domain look is unchanged where it is domain-owned; generic controls now render via qt-material.
 
 - [ ] **Step 3: Verify via CI**
 
