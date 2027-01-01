@@ -47,7 +47,6 @@ _LOCAL_DRAFT_FORMAT = 'spt-audit-program-local-draft'
 _LOCAL_DRAFT_VERSION = 1
 _LOCAL_DRAFT_MAX_BYTES = _MAX_DRAFT_BYTES * 3
 _LOCAL_OBSOLETE_SUFFIX = '.obsolete'
-_LOCAL_OBSOLETE_FALLBACK = 'obsolete'
 _LOCAL_OBSOLETE_UNBOUND = 'unbound'
 _LOCAL_MARKER_ERROR = object()
 _LOCAL_STAT_GENERATION = re.compile(r'stat:[0-9]+:[0-9]+')
