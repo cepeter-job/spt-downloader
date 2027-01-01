@@ -1416,26 +1416,34 @@ def _assert_startup_card_content(window, viewport, full_cards):
     pytest.param(960, 510, False, id='short-work-area'),
     pytest.param(1280, 900, True, id='roomy-work-area'),
 ])
-def test_layout_b_reflows_at_startup_without_scrolling(qt, tmp_path, monkeypatch, width, height, full_cards):
-    from types import SimpleNamespace
-
+@pytest.mark.parametrize('theme', ['light', 'dark'])
+def test_layout_b_reflows_at_startup_without_scrolling(qt, tmp_path, monkeypatch, width, height,
+                                                       full_cards, theme):
     from PySide6.QtCore import QRect, Qt
     from PySide6.QtGui import QScreen
+    from PySide6.QtWidgets import QStyleFactory
 
     import spt_qt
+    from spt_desktop.desktop_preferences import save_preferences
     from spt_desktop.qt_app import QtWorkspaceApp
 
     work_area = QRect(0, 0, width, height)
+    save_preferences(tmp_path, {'theme': theme})
     monkeypatch.setattr(QScreen, 'availableGeometry', lambda screen: work_area)
     monkeypatch.setattr(spt_qt, 'normalize_cache_ownership', lambda *_: 0)
-    monkeypatch.setattr(spt_qt, 'apply_theme', lambda *_: None)
     monkeypatch.setattr(spt_qt, 'QtWorkspaceApp',
-                        lambda root, **_: QtWorkspaceApp(root, automatic_updates=False))
+                        lambda root, **kwargs: QtWorkspaceApp(
+                            root, automatic_updates=False, preferences=kwargs['preferences']))
+    previous_style_key = _current_style_key()
+    previous_stylesheet, previous_palette = qt.styleSheet(), qt.palette()
 
     def inspect_window():
         qt.processEvents()
+        expected = '#83b9ff' if theme == 'dark' else '#0b66b4'
+        assert expected in qt.styleSheet(), theme
         window = next(widget for widget in qt.topLevelWidgets()
                       if isinstance(widget, QtWorkspaceApp) and widget.isVisible())
+        assert window.centralWidget().property('workspaceTheme') == theme
         assert not window.isMaximized()
         assert work_area.contains(window.frameGeometry())
         assert window.windowFlags() & Qt.WindowType.WindowMaximizeButtonHint
@@ -1471,7 +1479,13 @@ def test_layout_b_reflows_at_startup_without_scrolling(qt, tmp_path, monkeypatch
         assert not window.isMaximized()
         return 0
 
-    assert spt_qt._run_gui(SimpleNamespace(exec=inspect_window), tmp_path) == 0
+    try:
+        monkeypatch.setattr(qt, 'exec', inspect_window)
+        assert spt_qt._run_gui(qt, tmp_path) == 0
+    finally:
+        qt.setStyleSheet(previous_stylesheet)
+        qt.setStyle(QStyleFactory.create(previous_style_key))
+        qt.setPalette(previous_palette)
 
 
 def test_selection_dialog_keyboard_and_opening_sample(qt):
@@ -1546,12 +1560,15 @@ def test_qt_settings_saves_preferences_without_storing_password(qt, tmp_path, mo
         window.close()
 
 
-def test_qt_settings_theme_changes_only_on_successful_save(qt, tmp_path, monkeypatch):
+@pytest.mark.parametrize('custom', [False, True], ids=['built-in', 'drop-in-qss'])
+def test_qt_settings_theme_changes_only_on_successful_save(qt, tmp_path, monkeypatch, custom):
+    from shutil import copytree
+
     from PySide6.QtGui import QColor
     from PySide6.QtWidgets import QStyleFactory
 
     import spt_qt
-    from spt_desktop import qt_settings
+    from spt_desktop import qt_settings, ui_style
     from spt_desktop.desktop_preferences import load_preferences
     from spt_desktop.qt_app import QtWorkspaceApp
     from spt_desktop.ui_style import apply_theme
@@ -1561,6 +1578,19 @@ def test_qt_settings_theme_changes_only_on_successful_save(qt, tmp_path, monkeyp
 
     def make_window(root, *, preferences, **_):
         return QtWorkspaceApp(root, preferences=preferences, automatic_updates=False)
+
+    theme = 'dark'
+    background = '#19212a'
+    if custom:
+        theme = 'forest-green'
+        background = '#213a2b'
+        source = Path(__file__).resolve().parents[1] / 'resources' / 'ui' / 'themes'
+        directory = copytree(source, tmp_path / 'themes')
+        (directory / 'forest-green.qss').write_text(
+            '/* base: dark */\nQWidget#workspaceShell[workspaceTheme="dark"] {'
+            ' background: #213a2b; }\nQDialog { background: #244a3a; }\n', encoding='utf-8')
+        monkeypatch.setattr(ui_style, '_THEME_DIRECTORY', directory)
+        ui_style.load_themes.cache_clear()
 
     monkeypatch.setattr(qt_settings, 'read_appportal_username', lambda: None)
     previous_style = _current_style_key()
@@ -1573,7 +1603,9 @@ def test_qt_settings_theme_changes_only_on_successful_save(qt, tmp_path, monkeyp
         dialog = window._tool_dialog
         assert dialog.theme.accessibleName() == 'Tema'
         assert dialog.theme.currentData() == 'light'
-        dialog.theme.setCurrentIndex(dialog.theme.findData('dark'))
+        index = dialog.theme.findData(theme)
+        assert dialog.theme.itemText(index) == ('Forest Green' if custom else 'Gelap')
+        dialog.theme.setCurrentIndex(index)
         dialog.reject()
         discard = next(button for button in dialog.prompt.buttons() if button.text() == 'Abaikan')
         discard.click()
@@ -1583,7 +1615,7 @@ def test_qt_settings_theme_changes_only_on_successful_save(qt, tmp_path, monkeyp
         window.settings_button.click()
         dialog = window._tool_dialog
         assert dialog.theme.currentData() == 'light'
-        dialog.theme.setCurrentIndex(dialog.theme.findData('dark'))
+        dialog.theme.setCurrentIndex(dialog.theme.findData(theme))
         with monkeypatch.context() as unavailable:
             unavailable.setattr(qt_settings, 'save_preferences', cannot_save)
             dialog.save_button.click()
@@ -1592,7 +1624,9 @@ def test_qt_settings_theme_changes_only_on_successful_save(qt, tmp_path, monkeyp
         dialog.save_button.click()
         assert '#83b9ff' in qt.styleSheet()
         assert window.centralWidget().property('workspaceTheme') == 'dark'
-        assert load_preferences(tmp_path)['theme'] == 'dark'
+        assert load_preferences(tmp_path)['theme'] == theme
+        if custom:
+            assert 'QDialog { background: #244a3a; }' in qt.styleSheet()
         assert not dialog._dirty()
         dialog.reject()
         window.close()
@@ -1605,15 +1639,20 @@ def test_qt_settings_theme_changes_only_on_successful_save(qt, tmp_path, monkeyp
             restarted = next(widget for widget in qt.topLevelWidgets()
                              if isinstance(widget, QtWorkspaceApp) and widget.isVisible())
             assert '#83b9ff' in qt.styleSheet()
-            assert restarted.centralWidget().grab().toImage().pixelColor(2, 2) == QColor('#19212a')
+            assert restarted.centralWidget().grab().toImage().pixelColor(2, 2) == QColor(background)
+            restarted.resize(690, 580)
+            qt.processEvents()
+            assert restarted.centralWidget().grab().toImage().pixelColor(2, 2) == QColor(background)
             restarted.settings_button.click()
-            assert restarted._tool_dialog.theme.currentData() == 'dark'
+            assert restarted._tool_dialog.theme.currentData() == theme
             restarted._tool_dialog.reject()
             return 0
 
         monkeypatch.setattr(qt, 'exec', inspect_restart)
         assert spt_qt._run_gui(qt, tmp_path) == 0
     finally:
+        if custom:
+            ui_style.load_themes.cache_clear()
         window.close()
         qt.setStyleSheet(previous_stylesheet)
         qt.setStyle(QStyleFactory.create(previous_style))
