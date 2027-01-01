@@ -121,7 +121,8 @@ The overwrite dialog gives initial focus to **Jangan ganti** when the button
 becomes visible. It transfers focus from its owner window without forcing
 focus away from another application. Return approves only when **Ganti file
 tersebut** has focus. The Stop button cancels immediately without additional
-confirmation. Dialogs return focus to a still-valid trigger; progress does not
+confirmation. In the SPT selection dialog, Return or keypad Enter on **Stop**
+cancels instead of confirming the selected rows. Dialogs return focus to a still-valid trigger; progress does not
 steal focus. After terminal export, App moves focus to Open result if available,
 or Start download, not an Entry that can scroll out of the viewport. Clear
 grab, traces, and after callbacks before destroy/next job.

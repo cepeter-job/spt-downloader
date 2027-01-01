@@ -1,6 +1,8 @@
 """Nonblocking Qt dialogs for private worker consent."""
 
-from PySide6.QtCore import QAbstractTableModel, QItemSelection, QItemSelectionModel, QModelIndex, QSignalBlocker, Qt
+from PySide6.QtCore import (
+    QAbstractTableModel, QEvent, QItemSelection, QItemSelectionModel, QModelIndex, QSignalBlocker, Qt,
+)
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QAbstractItemView, QCheckBox, QDialog, QDialogButtonBox, QHBoxLayout, QHeaderView, QLineEdit,
@@ -182,8 +184,17 @@ class SelectionDialog(QDialog):
             (self.confirm, QDialogButtonBox.ButtonRole.AcceptRole),
         ))
         stop.setAutoDefault(False)
+        stop.installEventFilter(self)
         self._render_rows(set())
         self.search.setFocus()
+
+    def eventFilter(self, watched, event):
+        if (watched is self.stop and event.type() == QEvent.Type.KeyPress
+                and event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter)):
+            self.reject()
+            event.accept()
+            return True
+        return super().eventFilter(watched, event)
 
     def accept(self):
         if self.selected_ids():

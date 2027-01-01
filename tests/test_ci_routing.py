@@ -384,14 +384,53 @@ def test_documentation_push_cannot_cancel_or_replace_an_unfinished_main_code_bui
     assert _expression(concurrency['cancel-in-progress']) == "github.event_name=='pull_request'"
 
 
+def _curl_tokens(script):
+    import shlex
+    from support_workflows import _logical_lines
+
+    commands = [shlex.split(line) for line in _logical_lines({'run': script})]
+    matches = [words for words in commands if words and words[0] == 'curl']
+    assert len(matches) == 1, 'Expected one curl invocation'
+    return matches[0]
+
+
+def _assert_curl_enforces_https(script):
+    words = _curl_tokens(script)
+    values = {}
+    for index, word in enumerate(words):
+        if word in ('--proto', '--proto-redir'):
+            assert index + 1 < len(words), f'{word} requires a value'
+            values.setdefault(word, []).append(words[index + 1])
+    assert values.get('--proto') == ['=https'], 'curl --proto must enforce HTTPS'
+    assert values.get('--proto-redir') == ['=https'], 'curl --proto-redir must enforce HTTPS'
+    return words
+
+
 def test_actionlint_download_enforces_https_and_checks_archive_before_extraction():
     from support_workflows import load_workflow
 
     route = load_workflow(ROOT / '.github/workflows/windows-build.yml')['jobs']['route']
     download, = [step['run'] for step in route['steps'] if step.get('name') ==
                  'Validate Actions syntax with verified actionlint']
-    assert '--proto "=https"' in download and '--proto-redir "=https"' in download
+    assert _assert_curl_enforces_https(download)[0] == 'curl'
     assert download.index('curl ') < download.index('sha256sum --check') < download.index('tar ')
+
+
+def test_actionlint_download_https_check_parses_shell_tokens_and_rejects_unsafe_flags():
+    template = 'curl --proto {} --proto-redir {} --fail https://example.invalid/actionlint.tar.gz'
+    for proto, redirect in (('"=https"', '"=https"'), ("'=https'", "'=https'"),
+                            ('=https', '=https')):
+        assert _assert_curl_enforces_https(template.format(proto, redirect))[0] == 'curl'
+    rejected = [
+        'curl --proto "=https" --fail https://example.invalid/actionlint.tar.gz',
+        'curl --proto-redir "=https" --fail https://example.invalid/actionlint.tar.gz',
+        template.format('"=http"', '"=https"'),
+        template.format('"=https"', '"=http"'),
+        'curl --proto "=https" --proto "=http" --proto-redir "=https" --fail https://example.invalid/actionlint.tar.gz',
+    ]
+    for script in rejected:
+        with pytest.raises(AssertionError):
+            _assert_curl_enforces_https(script)
 
 
 def _runtime_uv_pin():
