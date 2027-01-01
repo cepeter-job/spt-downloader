@@ -47,6 +47,7 @@ _LOCAL_DRAFT_FORMAT = 'spt-audit-program-local-draft'
 _LOCAL_DRAFT_VERSION = 1
 _LOCAL_DRAFT_MAX_BYTES = _MAX_DRAFT_BYTES * 3
 _LOCAL_OBSOLETE_SUFFIX = '.obsolete'
+_LOCAL_OBSOLETE_FALLBACK = 'obsolete'
 _LOCAL_MARKER_ERROR = object()
 _SCHEMA_VERSION = 2
 _V1_SCHEMA_VERSION = 1
@@ -1290,11 +1291,11 @@ def _log_local_draft_cleanup_failed() -> None:
 
 def _mark_local_draft_obsolete(path: Path, marker: Path) -> None:
     try:
-        token = hashlib.sha256(Path(path).read_bytes()).hexdigest()
+        marker_value = hashlib.sha256(Path(path).read_bytes()).hexdigest()
     except OSError:
-        token = 'obsolete'
+        marker_value = _LOCAL_OBSOLETE_FALLBACK
     try:
-        marker.write_text(token + '\n', encoding='utf-8')
+        marker.write_text(marker_value + '\n', encoding='utf-8')
     except OSError:
         _log_local_draft_cleanup_failed()
     else:
