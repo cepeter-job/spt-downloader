@@ -78,8 +78,8 @@ class _SettingsLayout:
         self.password.setEchoMode(QLineEdit.EchoMode.Password)
         self.appportal = QLineEdit(self.appportal_account)
         self.browser = QComboBox()
-        self.browser.addItem('Microsoft Edge', 'msedge')
-        self.browser.addItem('Google Chrome', 'chrome')
+        self.browser.addItem(copy_text('settings.browser.edge'), 'msedge')
+        self.browser.addItem(copy_text('settings.browser.chrome'), 'chrome')
         self.browser.setCurrentIndex(self.browser.findData(preferences['browser']))
         self.detail_source = QComboBox()
         for name, label in DETAIL_SOURCE_LABELS.items():

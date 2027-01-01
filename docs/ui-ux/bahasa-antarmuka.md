@@ -138,7 +138,7 @@ The active source is `spt_desktop/ui_copy.py` at the baseline commit, not the pr
 
 Current Settings captions: **Sumber detail SPT**, the **DOM** / **JSON** values, and **Buka folder log**. The mode's internal values are `dom` / `json-first`, not `json-hybrid`. The new JSON-hybrid desktop default does not change the CLI/library default without the option (DOM) and does not overwrite a valid saved choice. Do not show “semua data berasal dari JSON”, call a fallback a JSON success, or promise speed without evidence. Capture mode is not permission to bypass login/CAPTCHA/MFA.
 
-The browser is shown as the `msedge` / `chrome` values on the existing widget; the human-friendly names Microsoft Edge / Google Chrome are alignment candidates, not implemented behavior. `app.bugreport` is only contracted help text, not a button that automatically sends email or logs.
+The Qt Settings dropdown shows the catalog labels `settings.browser.edge` and `settings.browser.chrome`, with the internal `msedge` / `chrome` values retained as item data. `app.bugreport` is only contracted help text, not a button that automatically sends email or logs.
 
 <a id="pesan-bersyarat-bukan-dugaan"></a>
 ## Conditional messages, not guesses

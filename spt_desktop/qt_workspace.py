@@ -631,7 +631,7 @@ class WorkspaceWindow(_WorkspaceLayout, _WorkspaceTools, QMainWindow):
             case = self._case_context.get(number)
             if case is not None:
                 text = f'{case.name} · {year}'
-                details = f'NPWP {case.npwp} · {number}'
+                details = format_text('workspace.case_identity', npwp=case.npwp, case_number=number)
                 progress = format_text('workspace.case_progress', step=case.workflow_step)
                 due = copy_text('workspace.case_due_unavailable')
                 if case.due_date:

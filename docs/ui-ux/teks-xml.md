@@ -21,8 +21,11 @@ including:
 
 **Deliberately out of scope:** Coretax source code also used for parsing, month
 names used to identify masa, COMPLETE/PARTIAL status/enums as data, the
-`msedge`/`chrome` browser values used as backend choices, job IDs, tax data, and
-messages received from worker/controller as protocol and diagnostic data.
+`msedge`/`chrome` browser values used as backend choices, exact portal option
+values and code-to-label mappings, job IDs, tax data, and messages received
+from worker/controller as protocol and diagnostic data. The Qt browser
+dropdown displays catalog labels `settings.browser.edge` and
+`settings.browser.chrome` while retaining `msedge`/`chrome` as item data.
 Messages shown for setup, authentication, SPT/MPN/faktur progress, consent,
 results, and failures now use XML IDs `worker.*` or
 `download.blocked.coretax_language`. Presentation code stays in
