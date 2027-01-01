@@ -21,6 +21,7 @@ def test_launcher_self_test_opens_qt_layout_without_account_or_portal(qt, tmp_pa
     assert evidence['frozen'] is False
     assert evidence['checks'] == {
         'layout_b_wide': True, 'layout_b_compact': True, 'stop_visible': True,
+        'material_theme': True,
     }
     assert evidence['credentials_accessed'] is False
     assert evidence['live_scrape'] is False
@@ -43,6 +44,7 @@ def test_frozen_launcher_schedules_updates_only_for_its_upstream_build(
     monkeypatch.setattr(build_info, 'resource_root', lambda: tmp_path)
     monkeypatch.setattr(spt_qt, 'sys', SimpleNamespace(frozen=True))
     monkeypatch.setattr(spt_qt, 'normalize_cache_ownership', lambda *_: 0)
+    monkeypatch.setattr(spt_qt, 'apply_theme', lambda *_: None)
     requests = []
     monkeypatch.setattr(update_notice, 'fetch_notice', lambda *args: requests.append(args))
     windows = []
@@ -1414,25 +1416,34 @@ def _assert_startup_card_content(window, viewport, full_cards):
     pytest.param(960, 510, False, id='short-work-area'),
     pytest.param(1280, 900, True, id='roomy-work-area'),
 ])
-def test_layout_b_reflows_at_startup_without_scrolling(qt, tmp_path, monkeypatch, width, height, full_cards):
-    from types import SimpleNamespace
-
+@pytest.mark.parametrize('theme', ['light', 'dark'])
+def test_layout_b_reflows_at_startup_without_scrolling(qt, tmp_path, monkeypatch, width, height,
+                                                       full_cards, theme):
     from PySide6.QtCore import QRect, Qt
     from PySide6.QtGui import QScreen
+    from PySide6.QtWidgets import QStyleFactory
 
     import spt_qt
+    from spt_desktop.desktop_preferences import save_preferences
     from spt_desktop.qt_app import QtWorkspaceApp
 
     work_area = QRect(0, 0, width, height)
+    save_preferences(tmp_path, {'theme': theme})
     monkeypatch.setattr(QScreen, 'availableGeometry', lambda screen: work_area)
     monkeypatch.setattr(spt_qt, 'normalize_cache_ownership', lambda *_: 0)
     monkeypatch.setattr(spt_qt, 'QtWorkspaceApp',
-                        lambda root, **_: QtWorkspaceApp(root, automatic_updates=False))
+                        lambda root, **kwargs: QtWorkspaceApp(
+                            root, automatic_updates=False, preferences=kwargs['preferences']))
+    previous_style_key = _current_style_key()
+    previous_stylesheet, previous_palette = qt.styleSheet(), qt.palette()
 
     def inspect_window():
         qt.processEvents()
+        expected = '#83b9ff' if theme == 'dark' else '#0b66b4'
+        assert expected in qt.styleSheet(), theme
         window = next(widget for widget in qt.topLevelWidgets()
                       if isinstance(widget, QtWorkspaceApp) and widget.isVisible())
+        assert window.centralWidget().property('workspaceTheme') == theme
         assert not window.isMaximized()
         assert work_area.contains(window.frameGeometry())
         assert window.windowFlags() & Qt.WindowType.WindowMaximizeButtonHint
@@ -1468,7 +1479,13 @@ def test_layout_b_reflows_at_startup_without_scrolling(qt, tmp_path, monkeypatch
         assert not window.isMaximized()
         return 0
 
-    assert spt_qt._run_gui(SimpleNamespace(exec=inspect_window), tmp_path) == 0
+    try:
+        monkeypatch.setattr(qt, 'exec', inspect_window)
+        assert spt_qt._run_gui(qt, tmp_path) == 0
+    finally:
+        qt.setStyleSheet(previous_stylesheet)
+        qt.setStyle(QStyleFactory.create(previous_style_key))
+        qt.setPalette(previous_palette)
 
 
 def test_selection_dialog_keyboard_and_opening_sample(qt):
@@ -1541,6 +1558,105 @@ def test_qt_settings_saves_preferences_without_storing_password(qt, tmp_path, mo
         assert dialog.password.text() == ''
     finally:
         window.close()
+
+
+@pytest.mark.parametrize('custom', [False, True], ids=['built-in', 'drop-in-qss'])
+def test_qt_settings_theme_changes_only_on_successful_save(qt, tmp_path, monkeypatch, custom):
+    from shutil import copytree
+
+    from PySide6.QtGui import QColor
+    from PySide6.QtWidgets import QStyleFactory
+
+    import spt_qt
+    from spt_desktop import qt_settings, ui_style
+    from spt_desktop.desktop_preferences import load_preferences
+    from spt_desktop.qt_app import QtWorkspaceApp
+    from spt_desktop.ui_style import apply_theme
+
+    def cannot_save(*args):
+        raise OSError('synthetic preference write failure')
+
+    def make_window(root, *, preferences, **_):
+        return QtWorkspaceApp(root, preferences=preferences, automatic_updates=False)
+
+    theme = 'dark'
+    background = '#19212a'
+    if custom:
+        theme = 'forest-green'
+        background = '#213a2b'
+        source = Path(__file__).resolve().parents[1] / 'resources' / 'ui' / 'themes'
+        directory = copytree(source, tmp_path / 'themes')
+        (directory / 'forest-green.qss').write_text(
+            '/* base: dark */\nQWidget#workspaceShell[workspaceTheme="dark"] {'
+            ' background: #213a2b; }\nQDialog { background: #244a3a; }\n', encoding='utf-8')
+        monkeypatch.setattr(ui_style, '_THEME_DIRECTORY', directory)
+        ui_style.load_themes.cache_clear()
+
+    monkeypatch.setattr(qt_settings, 'read_appportal_username', lambda: None)
+    previous_style = _current_style_key()
+    previous_stylesheet, previous_palette = qt.styleSheet(), qt.palette()
+    apply_theme(qt)
+    light = qt.styleSheet()
+    window = QtWorkspaceApp(tmp_path, automatic_updates=False)
+    try:
+        window.settings_button.click()
+        dialog = window._tool_dialog
+        assert dialog.theme.accessibleName() == 'Tema'
+        assert dialog.theme.currentData() == 'light'
+        index = dialog.theme.findData(theme)
+        assert dialog.theme.itemText(index) == ('Forest Green' if custom else 'Gelap')
+        dialog.theme.setCurrentIndex(index)
+        dialog.reject()
+        discard = next(button for button in dialog.prompt.buttons() if button.text() == 'Abaikan')
+        discard.click()
+        assert window._tool_dialog is None
+        assert qt.styleSheet() == light
+
+        window.settings_button.click()
+        dialog = window._tool_dialog
+        assert dialog.theme.currentData() == 'light'
+        dialog.theme.setCurrentIndex(dialog.theme.findData(theme))
+        with monkeypatch.context() as unavailable:
+            unavailable.setattr(qt_settings, 'save_preferences', cannot_save)
+            dialog.save_button.click()
+        assert qt.styleSheet() == light
+        assert load_preferences(tmp_path)['theme'] == 'light'
+        dialog.save_button.click()
+        assert '#83b9ff' in qt.styleSheet()
+        assert window.centralWidget().property('workspaceTheme') == 'dark'
+        assert load_preferences(tmp_path)['theme'] == theme
+        if custom:
+            assert 'QDialog { background: #244a3a; }' in qt.styleSheet()
+        assert not dialog._dirty()
+        dialog.reject()
+        window.close()
+
+        apply_theme(qt)
+        monkeypatch.setattr(spt_qt, 'normalize_cache_ownership', lambda *_: 0)
+        monkeypatch.setattr(spt_qt, 'QtWorkspaceApp', make_window)
+
+        def inspect_restart():
+            restarted = next(widget for widget in qt.topLevelWidgets()
+                             if isinstance(widget, QtWorkspaceApp) and widget.isVisible())
+            assert '#83b9ff' in qt.styleSheet()
+            assert restarted.centralWidget().grab().toImage().pixelColor(2, 2) == QColor(background)
+            restarted.resize(690, 580)
+            qt.processEvents()
+            assert restarted.centralWidget().grab().toImage().pixelColor(2, 2) == QColor(background)
+            restarted.settings_button.click()
+            assert restarted._tool_dialog.theme.currentData() == theme
+            restarted._tool_dialog.reject()
+            return 0
+
+        monkeypatch.setattr(qt, 'exec', inspect_restart)
+        assert spt_qt._run_gui(qt, tmp_path) == 0
+    finally:
+        if custom:
+            ui_style.load_themes.cache_clear()
+        window.close()
+        qt.setStyleSheet(previous_stylesheet)
+        qt.setStyle(QStyleFactory.create(previous_style))
+        qt.setPalette(previous_palette)
 
 
 def test_qt_kkp_delete_count_uses_bound_copy(qt):
@@ -2987,6 +3103,176 @@ def test_qt_audit_detail_and_borrow_rows_round_trip_in_local_files(loaded_qt_aud
     assert not dialog.buttons['post'].isEnabled()
     assert not dialog.buttons['upload_attachment'].isEnabled()
     assert len(controller.starts) == 1
+
+
+def _current_style_key():
+    from PySide6.QtWidgets import QApplication, QStyleFactory
+
+    current = QApplication.style().metaObject().className()
+    for key in QStyleFactory.keys():
+        if QStyleFactory.create(key).metaObject().className() == current:
+            return key
+    return 'Fusion'
+
+
+def _generic_control_declarations(qss):
+    """Generic workspace control blocks with their declared CSS property names.
+
+    Domain selectors (role, panel, audit/resume state, result status), focus
+    rings and list item rules are excluded; those own their declarations.
+    """
+    blocks = []
+    for raw in qss.split('}'):
+        if '{' not in raw:
+            continue
+        selector, _, body = raw.partition('{')
+        selector = selector.strip()
+        if not any(token in selector
+                   for token in ('QPushButton', 'QComboBox', 'QLineEdit', 'QListWidget')):
+            continue
+        if any(marker in selector for marker in (
+                '[role=', '[panel=', '[auditState=', '[resumeState=', '[resultStatus=',
+                ':focus', '::')):
+            continue
+        properties = [declaration.split(':', 1)[0].strip()
+                      for declaration in body.split(';') if ':' in declaration]
+        blocks.append((selector, properties))
+    return blocks
+
+
+def test_workspace_qss_generic_controls_keep_only_geometry_overrides():
+    qss = (Path(__file__).resolve().parents[1] / 'resources' / 'ui'
+           / 'workspace.qss').read_text(encoding='utf-8')
+    allowed = {'padding', 'border-width'}
+    generic = _generic_control_declarations(qss)
+    assert generic, 'generic workspace geometry rules are missing'
+    for selector, properties in generic:
+        assert set(properties) <= allowed, (selector, properties)
+    assert any('padding' in properties for _, properties in generic)
+    for kept in (
+            'QPushButton[role="download"]',
+            'QPushButton[role="consolidation"]',
+            'QPushButton[role="generator"]',
+            'auditState="eligible"',
+            'auditState="blocked"',
+            'resumeState="eligible"',
+            'resumeState="blocked"',
+            'resultStatus="partial"',
+            'resultStatus="receipt"',
+            'panel="upload"',
+            'panel="dock"',
+            'QPushButton:focus, QWidget#workspaceShell QComboBox:focus',
+            'QListWidget::item',
+    ):
+        assert kept in qss
+    reintroduced = _generic_control_declarations(
+        qss + '\nQWidget#workspaceShell QPushButton { background: #ffffff; }\n')
+    assert len(reintroduced) == len(generic) + 1
+    assert [properties for _, properties in reintroduced
+            if not set(properties) <= allowed] == [['background']]
+
+
+def test_apply_theme_ignores_launch_directory_theme_file(qt, tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QStyleFactory
+    from spt_desktop.ui_style import apply_theme
+
+    (tmp_path / 'light_blue.xml').write_text(
+        '<resources><color name="primaryColor">broken', encoding='utf-8')
+    monkeypatch.chdir(tmp_path)
+    previous_style_key = _current_style_key()
+    previous_stylesheet = qt.styleSheet()
+    try:
+        apply_theme(qt)
+        assert '#0b66b4' in qt.styleSheet()
+    finally:
+        qt.setStyleSheet(previous_stylesheet)
+        qt.setStyle(QStyleFactory.create(previous_style_key))
+
+
+def test_apply_theme_icons_stay_process_owned_and_leave_shared_default(qt, tmp_path, monkeypatch):
+    from PySide6.QtCore import QDir
+    from PySide6.QtGui import QPixmap
+    from PySide6.QtWidgets import QStyleFactory
+    import qt_material.resources.generate as generate
+    from spt_desktop import ui_style
+
+    shared = tmp_path / 'shared_resources'
+    monkeypatch.setattr(generate, 'RESOURCES_PATH', str(shared))
+    sentinel = shared / 'theme' / 'primary' / 'sentinel.svg'
+    sentinel.parent.mkdir(parents=True)
+    sentinel.write_text('sentinel', encoding='utf-8')
+    previous_style_key = _current_style_key()
+    previous_stylesheet = qt.styleSheet()
+    try:
+        shared_paths = QDir.searchPaths('icon')
+        ui_style.apply_theme(qt)
+        first_dir, = map(Path, QDir.searchPaths('sptmateriallight'))
+        assert first_dir.is_dir() and (first_dir / 'primary').is_dir()
+        assert 'spt-qt-material-icons-' in first_dir.parent.name
+        assert not QPixmap('sptmateriallight:/primary/downarrow.svg').isNull()
+        ui_style.apply_theme(qt, 'dark')
+        dark_dir, = map(Path, QDir.searchPaths('sptmaterialdark'))
+        assert dark_dir.parent == first_dir.parent and dark_dir != first_dir
+        assert 'sptmaterialdark:/primary/downarrow.svg' in qt.styleSheet()
+        assert not QPixmap('sptmaterialdark:/primary/downarrow.svg').isNull()
+        # A second launch gets its own parent and does not touch the first.
+        monkeypatch.setattr(ui_style, '_ICON_PARENT', None)
+        ui_style.apply_theme(qt)
+        second_dir, = map(Path, QDir.searchPaths('sptmateriallight'))
+        assert second_dir != first_dir and first_dir.is_dir()
+        assert QDir.searchPaths('icon') == shared_paths
+        assert sorted(path.name for path in sentinel.parent.iterdir()) == ['sentinel.svg']
+        assert sentinel.read_text(encoding='utf-8') == 'sentinel'
+        assert not (shared / 'theme' / 'disabled').exists()
+        assert not (shared / 'theme' / 'active').exists()
+    finally:
+        qt.setStyleSheet(previous_stylesheet)
+        qt.setStyle(QStyleFactory.create(previous_style_key))
+
+
+def test_apply_theme_installs_material_light_blue_brand_style(qt):
+    from PySide6.QtWidgets import QStyleFactory
+    from spt_desktop.ui_style import apply_theme
+
+    previous_style_key = _current_style_key()
+    previous_stylesheet = qt.styleSheet()
+    try:
+        apply_theme(qt)
+        stylesheet = qt.styleSheet()
+        assert '#0b66b4' in stylesheet
+        assert 'QPushButton' in stylesheet
+        assert f'font-family: "{qt.font().family()}"' in stylesheet
+        star = stylesheet[stylesheet.index('* {'):stylesheet.index('}', stylesheet.index('* {'))]
+        assert 'font-size' not in star
+        assert 'Roboto' not in star
+        assert 'text-transform' not in stylesheet
+        # Qt wraps the Fusion base requested by apply_theme in a stylesheet
+        # style once the application stylesheet exists.
+        assert qt.style().metaObject().className() == 'QStyleSheetStyle'
+    finally:
+        qt.setStyleSheet(previous_stylesheet)
+        qt.setStyle(QStyleFactory.create(previous_style_key))
+
+
+def test_apply_theme_keeps_widget_point_sizes_visible(qt):
+    from PySide6.QtGui import QFontInfo
+    from PySide6.QtWidgets import QLabel, QStyleFactory
+    from spt_desktop.ui_style import apply_theme
+
+    previous_style_key = _current_style_key()
+    previous_stylesheet = qt.styleSheet()
+    try:
+        apply_theme(qt)
+        label = QLabel('contact')
+        font = label.font()
+        font.setPointSize(12)
+        label.setFont(font)
+        label.show()
+        qt.processEvents()
+        assert QFontInfo(label.font()).pointSize() == 12
+    finally:
+        qt.setStyleSheet(previous_stylesheet)
+        qt.setStyle(QStyleFactory.create(previous_style_key))
 
 
 def test_qt_audit_local_draft_saves_to_workspace_without_file_dialog(

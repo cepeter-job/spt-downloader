@@ -33,6 +33,7 @@ def build_command(root,output,uv_binary,*,update_marker=None):
     if update_marker is not None:
         command.extend(['--add-data', str(update_marker) + ';.'])
     command.extend(['--add-binary',str(uv_binary)+';tools'])
+    command.extend(['--collect-data', 'qt_material'])
     for name in ('playwright','openpyxl','pytest','uv','tkinter'):
         command.extend(['--exclude-module',name])
     command.append(str(root/'spt_qt.py'))
@@ -57,11 +58,26 @@ def validate_qt_report(data, python_profile='production'):
             or not isinstance(qt, str) or not re.fullmatch(r'6\.\d+\.\d+', qt)
             or any(data.get(binding) != qt for binding in ('pyside6', 'shiboken6'))
             or not isinstance(checks, dict)
-            or set(checks) != {'layout_b_wide', 'layout_b_compact', 'stop_visible'}
+            or set(checks) != {'layout_b_wide', 'layout_b_compact', 'stop_visible',
+                               'material_theme'}
             or any(value is not True for value in checks.values())
             or not isinstance(diagnostic, dict) or type(diagnostic.get('schema')) is not int
             or diagnostic['schema'] != 1 or diagnostic.get('safe_logging') is not True):
         raise RuntimeError('Packaged Qt self-test failed')
+
+
+def compile_ui_styles(root: Path) -> None:
+    from spt_desktop.ui_style import discover_themes, load_workspace_styles
+
+    ui = root / 'resources' / 'ui'
+    workspace_style, compact_style = load_workspace_styles(ui)
+    themes = discover_themes(ui / 'themes')
+    (root / 'spt_desktop' / '_ui_style_generated.py').write_text(
+        '"""Generated at build time from desktop QSS files. Do not edit."""\n'
+        f'WORKSPACE = {workspace_style!r}\nWORKSPACE_COMPACT = {compact_style!r}\n'
+        f'THEMES = {themes!r}\n',
+        encoding='utf-8',
+    )
 
 
 def prepare_build(python_profile):
@@ -83,15 +99,9 @@ def prepare_build(python_profile):
         raise RuntimeError('Build requires valid immutable build-info.json metadata.')
     # Compile reviewed presentation resources before PyInstaller.
     from scripts.compile_ui_copy import generate
-    from spt_desktop.ui_style import load_workspace_styles
 
     generate()
-    workspace_style, compact_style = load_workspace_styles()
-    (ROOT / 'spt_desktop' / '_ui_style_generated.py').write_text(
-        '"""Generated at build time from the workspace QSS files. Do not edit."""\n'
-        f'WORKSPACE = {workspace_style!r}\nWORKSPACE_COMPACT = {compact_style!r}\n',
-        encoding='utf-8',
-    )
+    compile_ui_styles(ROOT)
     return uv_binary
 
 
