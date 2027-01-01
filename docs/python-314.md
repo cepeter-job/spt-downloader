@@ -88,7 +88,7 @@ install and ready-state reuse without an account, using the Windows job's
 
 CI binds the full Windows suite, portable subset, lock/audit, worker bootstrap,
 source/frozen and artifact readback to the same commit. Linux does not prove
-Tk/Edge, Windows APIs or native rollback. The complete artifact criteria are explained
+Qt/Edge, Windows APIs or native rollback. The complete artifact criteria are explained
 once in [CI and release](ci-dan-rilis.md#memverifikasi-artifact).
 
 <a id="batas-dan-langkah-kembali"></a>

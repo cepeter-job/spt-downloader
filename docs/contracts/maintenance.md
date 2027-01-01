@@ -18,7 +18,7 @@ all source bytes and held published Downloads outputs after confirmation.
 Separate incomplete-job manual path serializes on same lock and rechecks
 only private-tree evidence. Never touch or validate Downloads for deletion.
 `_PRUNE_LOCK` is a **process-local threading lock**, not a cross-process mutex.
-Production Windows GUI holds `InstanceLock(workspace)` in `spt_gui._run_gui`,
+Production Windows GUI holds `InstanceLock(workspace)` in `spt_qt._run_gui`,
 rejecting second GUI for same workspace (regression coverage in
 `tests/test_desktop_windows.py`). Independent CLI processes and external
 filesystem writers don't share lock. Operator must stop them before

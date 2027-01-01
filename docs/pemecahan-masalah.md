@@ -15,7 +15,7 @@ Start from the visible phase and status. Preserve checkpoints and old results. A
 | Only system Python/an old version is available | Use the managed Python at the [production pin](python-314.md#versi-yang-didukung); do not lower the pin so an old interpreter is accepted. |
 | Runtime/package download fails | Check the connection, proxy, trusted certificates, disk space, and LocalAppData permissions. Retry after the cause is resolved. Do not disable TLS or pass through raw stderr that may contain proxy credentials. |
 | Lock hash does not match | Make sure the checkout/lock/toolchain is correct. Stop installation and check the package origin; do not remove hashes or add exceptions to make setup pass. |
-| Tk unavailable during build | Run `python -m tkinter` with the correct interpreter on Windows. Fix the runtime/Tk distribution; do not skip the packaging self-test. |
+| Qt platform plugin unavailable during build | Use the locked Qt wheels and Windows runner; fix the packaged platform plugin, do not skip the packaging self-test. |
 | Setup stops but there is no ready marker | This is expected behavior after a cancellation/failure. Try preparation again; do not create readiness marker files manually. |
 
 Do not delete the entire `%LOCALAPPDATA%\SPTDownloader` as a first step: that directory also contains private profiles and checkpoints. Identify the problematic runtime/cache subdirectory and save recovery data before any maintenance action that is truly necessary.
@@ -87,7 +87,7 @@ If a new test only appears on the Windows workload, that is the test selector's 
 
 A cache miss is valid and must still produce an install from the lock. If the cache is suspect, compare jobs with the correct key and a fresh install; do not put `.venv` or browser profiles into the cache. An advisory audit that fails to connect stays unverified and must be repeated after the service is available.
 
-For Python 3.14.8 production, record the actual GUI and worker versions used, import/wheel/Tk/PyInstaller errors, and the first failing workload. Fix compatibility in a targeted way; do not use `continue-on-error` to skip tests.
+For Python 3.14.8 production, record the actual GUI and worker versions used, import/wheel/Qt/PyInstaller errors, and the first failing workload. Fix compatibility in a targeted way; do not use `continue-on-error` to skip tests.
 
 <a id="melaporkan-bug-tanpa-data-rahasia"></a>
 ## Reporting bugs without confidential data

@@ -48,7 +48,7 @@ artifacts prove only the revision and scope written in their reports.
 | --- | --- |
 | Interpreter, uv and worker resources | [runtime.py](../spt_desktop/runtime.py) |
 | Direct dependencies and resolution hashes | [requirements.txt](../requirements.txt), [requirements-test.txt](../requirements-test.txt), [requirements-build.txt](../requirements-build.txt), [requirements-audit.txt](../requirements-audit.txt), and [locks/](../locks/) |
-| Desktop defaults, saved choices and consent | [app.py](../spt_desktop/app.py), [interaction.py](../spt_desktop/interaction.py) |
+| Desktop defaults, saved choices and consent | [desktop_preferences.py](../spt_desktop/desktop_preferences.py), [interaction.py](../spt_desktop/interaction.py) |
 | GUI text and status | [id-ID.xml](../resources/ui/id-ID.xml) (text source), [compile_ui_copy.py](../scripts/compile_ui_copy.py), [ui_copy.py](../spt_desktop/ui_copy.py), [ui_state.py](../spt_desktop/ui_state.py) |
 | CI workload and routing | [ci_tests.py](../scripts/ci_tests.py), [ci_route.py](../scripts/ci_route.py) |
 | Pipeline and distribution | [windows-build.yml](../.github/workflows/windows-build.yml), [build_desktop.py](../build_desktop.py), [ci_artifact.py](../scripts/ci_artifact.py) |
@@ -99,7 +99,7 @@ of a contract. Old URLs/paths are preserved; no evidence is deleted.
 | Topic | Retained notes |
 | --- | --- |
 | Design/hygiene audit review | [issue134 follow-up corrections and order](audits/2026-10-28-issue134-review-follow-up.md); baseline and implementation status of each phase remain in the issue/PR. |
-| All-branch consolidation | [22 October disposition](audits/2026-10-22-branch-consolidation.md); [closed accessibility runtime investigation](audits/2026-10-22-tk-accessibility-candidate.md). |
+| All-branch consolidation | [22 October disposition](audits/2026-10-22-branch-consolidation.md). |
 | DevOps finding closure | [22 October remediation map](audits/2026-10-22-devops-remediation.md); latest head evidence remains in PR #72. |
 | CI audit and optimization | [12 October audit](audit-2026-10-12.md); [16 October evaluation](audits/2026-10-16-optimization-completion.md); [two Windows shard evaluation](audits/2026-10-21-windows-shard-evaluation.md); [browser fixture measurement](audits/2026-10-21-browser-fixture-performance.md); [browser reuse completion](audits/2026-10-21-browser-fixture-completion.md). |
 | Contributor-guide audit | [21 October documentation and comment audit](audits/2026-10-21-developer-docs-comments.md). |
@@ -122,7 +122,6 @@ Old plans are not new authorization for live access, merge or deployment.
 
 - [SPT Downloader — Windows Desktop Design](superpowers/specs/2026-10-09-windows-desktop-design.md)
 - [SPT selection and per-Masa workbook design](superpowers/specs/2026-10-12-period-selection-layout-design.md)
-- [MagicPath B → Tkinter/ttk implementation specification](superpowers/specs/2026-10-13-magicpath-b-tkinter-design.md)
 - [JSON-hybrid detail-source pilot for SPT Badan and Masa](superpowers/specs/2026-10-13-spt-json-hybrid-design.md)
 - [Native JSON PPh Unifikasi](superpowers/specs/2026-10-19-unifikasi-native-json.md)
 - [MagicPath B — Phase 2: SPT selection and result-replacement dialogs](superpowers/specs/2026-10-20-magicpath-b-phase2-dialogs-design.md)
@@ -134,7 +133,6 @@ Old plans are not new authorization for live access, merge or deployment.
 - [SPT Downloader Windows Desktop Implementation Plan](superpowers/plans/2026-10-09-windows-desktop.md)
 - [Development, CI, and Python 3.14 preparation plan](superpowers/plans/2026-10-12-development-ci-py314.md)
 - [SPT selection and per-Masa workbook implementation plan](superpowers/plans/2026-10-12-period-selection-layout.md)
-- [MagicPath B — Phase 1: State, Copy, and Shell — Implementation Plan](superpowers/plans/2026-10-13-magicpath-b-tkinter-phase1.md)
 - [PR consolidation implementation plan](superpowers/plans/2026-10-13-pr-consolidation.md)
 - [Consolidation of PR18 and PR19 — Implementation Plan](superpowers/plans/2026-10-15-pr18-pr19-consolidation.md)
 - [Local diagnostics for bug fixing — Implementation Plan](superpowers/plans/2026-10-15-safe-diagnostics.md)
@@ -151,7 +149,6 @@ Old plans are not new authorization for live access, merge or deployment.
 ### Reports
 
 - [Automated acceptance of the ten SPT Downloader requirements](superpowers/reports/2026-10-13-feature-acceptance.md)
-- [B-TK-P1 — Phase 1 implementation evidence](superpowers/reports/2026-10-13-ui-b-phase1-evidence.md)
 - [UI B evidence — Phase 2 selection and replacement dialogs](superpowers/reports/2026-10-20-ui-b-phase2-evidence.md)
 - [Phase 2 Performance — evidence and remaining limits](superpowers/reports/2026-10-21-phase2-performance-evidence.md)
 - [PR20 retirement — residual scenario disposition](superpowers/reports/2026-10-21-pr20-retirement.md)

@@ -1,4 +1,4 @@
-"""Presentation contracts use bounded synthetic events, not Tk or tax files."""
+"""Presentation contracts use bounded synthetic events and synthetic data."""
 import ast
 from dataclasses import FrozenInstanceError
 from pathlib import Path

@@ -12,6 +12,7 @@ on:
       - 'spt_qt.py'
       - 'resources/ui/**'
       - 'tests/test_qt_desktop.py'
+      - 'tests/test_qt_native_migrations.py'
       - 'tests/test_workspace_inventory.py'
 
 permissions:
@@ -42,7 +43,7 @@ jobs:
           PYTHONUTF8: '1'
           SPT_QT_TEST_REQUIRED: '1'
           SPT_QT_LAYOUT_ARTIFACT: ${{ runner.temp }}/qt-layout/layout-b-qt.png
-        run: .qt/Scripts/python.exe -m pytest tests/test_qt_desktop.py tests/test_workspace_inventory.py -q
+        run: .qt/Scripts/python.exe -m pytest tests/test_qt_desktop.py tests/test_qt_native_migrations.py tests/test_workspace_inventory.py -q
       - name: Check reflow and keyboard at 200% Qt scale
         env:
           PYTHONUTF8: '1'

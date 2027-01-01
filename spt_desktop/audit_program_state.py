@@ -1,4 +1,4 @@
-"""Tk-free state machine that owns Audit Program editor enablement.
+"""Headless state machine that owns Audit Program editor enablement.
 
 The editor window previously repeated the combined guard
 ``load_active or catalog_recovery or editor_dialog_open`` around every action

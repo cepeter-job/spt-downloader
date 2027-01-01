@@ -3,7 +3,8 @@
 from datetime import date
 import re
 
-from PySide6.QtCore import QSignalBlocker, Qt
+from PySide6.QtCore import QRegularExpression, QSignalBlocker, Qt
+from PySide6.QtGui import QRegularExpressionValidator
 from PySide6.QtWidgets import (
     QAbstractItemView, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFormLayout, QGridLayout,
     QHBoxLayout, QHeaderView, QLineEdit, QListWidget, QMessageBox, QPlainTextEdit, QSplitter,
@@ -171,6 +172,8 @@ class _KkpLayout:
             month_field.setCurrentIndex(month)
             year_field = QLineEdit(str(year))
             year_field.setMaxLength(4)
+            year_field.setValidator(QRegularExpressionValidator(
+                QRegularExpression(r'(?:19[0-9]{2}|20[0-9]{2}|2100)')))
             month_field.setAccessibleName(label.text())
             year_field.setAccessibleName(label.text())
             label.setBuddy(month_field)

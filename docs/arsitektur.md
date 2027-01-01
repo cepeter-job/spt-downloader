@@ -21,7 +21,7 @@ This section describes module responsibilities; the following sections set their
 | `coretax_json.py`, `coretax_masa_json.py` and related observer/projection modules | Native response binding to identity/scope and form projection; eligibility is checked separately from mode selection. |
 | `coretax_masa_templates.py`, `coretax_pph21.py`, `coretax_badan_template.py` | Verified template renderers, monetary numbers and display rules per type/form. |
 | `coretax_attachments.py`, `coretax_financial_post.py`, `coretax_pdf.py` | Discovery of supported PDF hrefs/controls, POST of existing documents, bounded downloads, declarations, and byte verification through held streams. |
-| `spt_gui.py`, `spt_desktop/app.py` | Entry point and Tkinter GUI, settings, buttons, and source/frozen self-tests. |
+| `spt_qt.py`, `spt_desktop/qt_app.py`, `spt_desktop/qt_workspace.py` | Entry point and PySide6 Qt Widgets GUI, settings, dialogs, buttons, and source/frozen self-tests. |
 | `spt_desktop/controller.py`, `events.py` | Progress/terminal protocol, start authorization, Stop, and event processing on the GUI thread. |
 | `spt_desktop/interaction.py` | SPT selection request/response and job-bound result replacement; private payloads separated from stdout/stdin signals. |
 | `spt_desktop/runtime.py` | Interpreter selection, explicit worker resources, fingerprinting, dependency setup, and readiness verification. |
@@ -36,7 +36,7 @@ This section describes module responsibilities; the following sections set their
 | `scripts/ci_route.py`, `ci_tests.py`, `ci_artifact.py` | CI routing, test-coverage evidence per runner/shard, and distribution artifact content/hash checks. |
 | `build_desktop.py` | Thin GUI package, `uv` bundle, resource allowlist, and built-executable checks. |
 
-The GUI uses stdlib/Tkinter and does not import Playwright or openpyxl into its process. The worker installs dependencies in an isolated runtime. `WORKER_FILES` is an explicit allowlist; new worker modules must be added there along with their contract tests. Do not replace it with recursive directory copying, because a checkout may sit alongside profiles, results, or local environments.
+The GUI uses PySide6 Qt Widgets and does not import Playwright or openpyxl into its process. The worker installs dependencies in an isolated runtime. `WORKER_FILES` is an explicit allowlist; new worker modules must be added there along with their contract tests. Do not replace it with recursive directory copying, because a checkout may sit alongside profiles, results, or local environments.
 
 ## Coretax KKP Generator
 
@@ -583,7 +583,7 @@ Do not equate CLI exit codes with worker codes. The controller requires terminal
 
 The worker waits for `start` permission through the parent protocol. Windows child processes are created suspended, placed in the Job Object, then resumed. This matters because the virtualenv launcher may create a child interpreter before Python code starts running. Moving assignment into the worker would open a process-ownership gap.
 
-Stop has priority over late start/progress. Cooperative cancellation is checked at capture and publication boundaries; `CaptureCancelled` bypasses per-record `Exception` handling. After a 15-second deadline, the controller closes its process tree. The UI keeps processing readers until EOF, then drains final events. All Tk callbacks run on the main thread. Do not stop personal browsers or other processes on the machine.
+Stop has priority over late start/progress. Cooperative cancellation is checked at capture and publication boundaries; `CaptureCancelled` bypasses per-record `Exception` handling. After a 15-second deadline, the controller closes its process tree. The UI keeps processing readers until EOF, then drains final events. All Qt callbacks run on the main thread. Do not stop personal browsers or other processes on the machine.
 
 <a id="kontrak-excel-dan-transaksi-publikasi"></a>
 ## Excel contract and publication transactions

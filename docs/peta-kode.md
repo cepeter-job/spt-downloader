@@ -61,7 +61,7 @@ find the definition and test, and when to refresh earlier findings.
 [`WorkspaceWindow`](../spt_desktop/qt_workspace.py).
 [`spt_desktop/worker.py:main`](../spt_desktop/worker.py) dispatches authorized jobs.
 See [Coretax workspace](contracts/desktop.md#coretax-workspace) for the Qt entry
-point and the role of the legacy Tk source.
+point.
 
 **Defaults differ by entry point.** [`desktop_preferences.DEFAULTS` and `load_preferences`](../spt_desktop/desktop_preferences.py)
 use `json-first` for new desktop settings and preserve saved DOM choices.
@@ -174,7 +174,7 @@ Script catalog (`scripts/*.py`; data files sit beside their owner):
 | --- | --- |
 | CI routing, runtime, artifacts | `ci_route.py`, `ci_tests.py` (+ `ci_experimental_weights.json`), `ci_runtime.py`, `ci_artifact.py`, `ci_attempts.py`, `ci_report.py`, `ci_sbom.py`, `ci_python_cache.py`, `ci_release.py` |
 | Quality and coverage | `coverage_ratchet.py`, `quality_inventory.py`, `offline_source_contracts.py` |
-| Benchmark and profiling | `benchmark_run_metadata.py`, `benchmark_run_json.py`, `benchmark_row_compaction.py`, `benchmark_resume_reader.py`, `benchmark_capture_metadata.py`, `profile_phases.py`, `ui_delivery_performance.py`, `ui_delivery_accessibility.py` |
+| Benchmark and profiling | `benchmark_run_metadata.py`, `benchmark_run_json.py`, `benchmark_row_compaction.py`, `benchmark_resume_reader.py`, `benchmark_capture_metadata.py`, `profile_phases.py` |
 | Build and locks | `compile_ui_copy.py`, `update_locks.py` |
 | Maintenance and migration | `cleanup_branches.py`, `migrate_historical_output.py`, `sanitize_resume_template.py` |
 

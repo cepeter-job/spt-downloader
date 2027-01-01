@@ -1,4 +1,4 @@
-"""User-visible copy is an explicit contract, separate from Tk and worker code."""
+"""User-visible copy is an explicit contract, separate from widget and worker code."""
 import ast
 from pathlib import Path
 

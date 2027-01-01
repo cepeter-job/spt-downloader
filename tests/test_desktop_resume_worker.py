@@ -156,7 +156,7 @@ def test_resume_refuses_folder_without_selection_manifest(tmp_path, monkeypatch,
 @pytest.mark.parametrize('custom_storage', [False, True])
 def test_resume_uses_saved_detail_source_and_skips_selection_request(tmp_path, monkeypatch, custom_storage):
     from spt_desktop import worker
-    from spt_desktop.app import save_preferences
+    from spt_desktop.desktop_preferences import save_preferences
     from spt_desktop.paths import snapshot_storage_folder
 
     root = tmp_path / 'workspace'

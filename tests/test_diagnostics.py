@@ -824,11 +824,11 @@ def test_worker_resources_explicitly_include_diagnostics_modules():
 
 
 def test_frozen_report_requires_exercised_diagnostics():
-    from support_build_reports import report
-    from build_desktop import validate_report
-    data = report(); data.pop('diagnostics', None)
-    with pytest.raises(RuntimeError, match='self-test'):
-        validate_report(data)
+    from support_build_reports import qt_report
+    from build_desktop import validate_qt_report
+    data = qt_report(); data.pop('diagnostics', None)
+    with pytest.raises(RuntimeError, match='Qt self-test'):
+        validate_qt_report(data)
 
 
 @pytest.mark.parametrize('field', ['phase', 'status', 'operation', 'kind'])
@@ -951,27 +951,24 @@ raise SystemExit(worker.main(['--root',sys.argv[1],'--job-id','test-job','--npwp
 
 
 def test_frozen_diagnostic_evidence_is_positive_and_fail_closed():
-    from support_build_reports import report
-    from build_desktop import validate_report
-    data = report(); data['diagnostics'] = {'schema': 1, 'safe_logging': True}
-    validate_report(data)
+    from support_build_reports import qt_report
+    from build_desktop import validate_qt_report
+    data = qt_report(); data['diagnostics'] = {'schema': 1, 'safe_logging': True}
+    validate_qt_report(data)
     for value in [None, {}, {'schema': 1, 'safe_logging': False}, {'schema': True, 'safe_logging': True}]:
         data['diagnostics'] = value
-        with pytest.raises(RuntimeError, match='self-test'):
-            validate_report(data)
+        with pytest.raises(RuntimeError, match='Qt self-test'):
+            validate_qt_report(data)
 
 
 def test_source_selftest_really_exercises_private_logging(tmp_path):
-    from spt_gui import self_test
+    from PySide6.QtWidgets import QApplication
+    from spt_desktop.qt_self_test import self_test
+    QApplication.instance() or QApplication([])
     target = tmp_path / 'selftest.json'
-    try:
-        assert self_test(target) == 0
-        data = json.loads(target.read_text())
-        assert data['diagnostics'] == {'schema': 1, 'safe_logging': True}
-    finally:
-        # Match the native GUI fixtures: unreachable Tk Variables must be
-        # finalized on this test's UI thread, not a later diagnostic sink.
-        gc.collect()
+    assert self_test(target) == 0
+    data = json.loads(target.read_text())
+    assert data['diagnostics'] == {'schema': 1, 'safe_logging': True}
 
 
 @pytest.mark.parametrize('level', ['INFO', 'OFF'])
@@ -1177,8 +1174,7 @@ def test_large_dom_reset_diagnostic_only_emits_fixed_bounded_metadata(tmp_path, 
 
 def test_large_dom_reset_diagnostic_does_not_stringify_untrusted_fields(tmp_path, monkeypatch):
     d = diagnostics()
-    # Finalize unreachable Tk objects on the test/UI thread, before a writer
-    # thread can trigger cyclic GC. Keep the real sink and its flush contract.
+    # Keep the real sink and its flush contract.
     gc.collect()
     written = threading.Event()
     original_write = d.SegmentStore.write
@@ -1334,8 +1330,7 @@ def test_pilot_label_rpc_stage_accepts_only_exact_diagnostic_enum(tmp_path):
 def test_gui_host_cpu_start_marker_is_immutable_and_exact(
         tmp_path, monkeypatch, value, enabled):
     d = diagnostics()
-    # Finalize unreachable Tk objects on the test/UI thread, before a writer
-    # thread can trigger cyclic GC. Keep the real sink and its flush contract.
+    # Keep the real sink and its flush contract.
     gc.collect()
     private = 'SYNTHETIC_PRIVATE_ENVIRONMENT_CONTENT'
     if value is None:

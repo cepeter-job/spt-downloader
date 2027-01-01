@@ -69,8 +69,8 @@ EVENTS = frozenset({
     'audit_program.routing_call', 'audit_program.reference_call',
     'audit_program.catalog_read_failed', 'audit_program.catalog_entry_skipped',
     'audit_program.catalog_section_failed', 'audit_program.data_shape_drift',
-    'audit_program.draft_catalog_mismatch',
-    'my_cases.list_partial',
+    'audit_program.draft_catalog_mismatch', 'audit_program.local_draft_cleanup_failed',
+    'audit_program.local_draft_marked_obsolete', 'my_cases.list_partial',
 })
 # Reviewed generic dropdown captions only. Never accept a saved caption or a
 # DOM string as evidence that it is safe to record.
@@ -635,7 +635,7 @@ COUNTERS = frozenset({
 ERROR_TYPES = frozenset({'ValueError', 'TypeError', 'RuntimeError', 'OSError', 'PermissionError',
     'FileNotFoundError', 'FileExistsError', 'CacheDirectoryOwnerError', 'CacheSharingError', 'TimeoutError', 'TaxpayerSearchTimeout', 'CoretaxLanguageMismatch', 'TimeoutExpired', 'CalledProcessError',
     'KeyError', 'IndexError', 'AssertionError', 'UnicodeError', 'UnicodeDecodeError',
-    'JSONDecodeError', 'TclError', 'AuthBlocked', 'SetupCancelled', 'CaptureCancelled', 'PortalAccessBlocked',
+    'JSONDecodeError', 'AuthBlocked', 'SetupCancelled', 'CaptureCancelled', 'PortalAccessBlocked',
     'KeyboardInterrupt', 'SystemExit', 'JsonSafetyError', 'MpnSafetyError', 'MpnUnsupported',
     '_RecoveryRequired', 'ConsentTimeout', 'FakturBrowserFailure', 'FakturRefused', 'FakturIncomplete',
     'FakturTransferInterrupted', 'KkpRefused', 'EwsRefused', 'RunJsonTooLarge',
@@ -643,9 +643,11 @@ ERROR_TYPES = frozenset({'ValueError', 'TypeError', 'RuntimeError', 'OSError', '
     'ScopeCoverageError', 'FakturReceiptError', 'ConsolidationGateError'})
 MODULES = frozenset({'coretax', 'coretax_browser', 'coretax_mpn', 'coretax_mpn_browser', 'coretax_mpn_export', 'coretax_mpn_ui', 'coretax_mpn_period_probe', 'coretax_attachments', 'coretax_financial_post', 'coretax_pdf',
     'coretax_exporter', 'coretax_json', 'coretax_json_capture', 'coretax_corporate',
-    'spt_gui', *('spt_desktop.' + name for name in (
-        'app', 'controller', 'worker', 'auth', 'runtime', 'runtime_ownership', 'events', 'interaction',
-        'output', 'output_windows', 'paths', 'credentials', 'ui_state', 'ui_views', 'faktur',
+    'spt_qt', *('spt_desktop.' + name for name in (
+        'qt_app', 'qt_workspace', 'qt_interactions', 'qt_kkp', 'qt_audit_program',
+        'qt_settings', 'qt_merge_sedotan', 'controller', 'worker', 'auth', 'runtime',
+        'runtime_ownership', 'events', 'interaction', 'output', 'output_windows', 'paths',
+        'credentials', 'ui_state', 'faktur',
         'kkp_browser', 'kkp_plan', 'kkp_catalog', 'kkp_api', 'kkp_ews', 'kkp_monitor',
         'audit_program_api', 'audit_program_browser', 'audit_program_payload', 'audit_program',
         'audit_program_load', 'audit_program_catalog'))})

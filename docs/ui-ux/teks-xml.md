@@ -8,8 +8,7 @@ PR. EXE users cannot change text, reload XML, or override bundled text.
 <a id="cakupan"></a>
 ## Scope
 
-The catalog manages text in `spt_desktop/ui_views.py`, `spt_desktop/app.py`,
-the `spt_gui.py` startup dialog, `spt_qt.py`, and `spt_desktop/qt_*.py`,
+The catalog manages text in `spt_qt.py` and the `spt_desktop/qt_*.py` modules,
 including:
 
 - Main form, status and stages, buttons, table labels, SPT selection, and

@@ -3,7 +3,7 @@
 
 **Active baseline, 21 October 2026:** `ecbd9878aa732a379ba94ef848764f9815445003`. PR #14's request is integrated: the personal-name footer and the `app.credit` ID were removed. The catalog now contains **51 IDs**, including `app.bugreport`; the other five owner texts remain. Each period/model workbook contains only that model's forms; Ringkasan/Daftar SPT/Audit are in `resume.xlsx`. The resume may be replaced automatically after verification, while SPT/PDF that would be overwritten still require consent. See the [baseline contract](baseline-2026-10-21.md).
 
-[Back to guide](README.md) · [B-TK-1 specification](../superpowers/specs/2026-10-13-magicpath-b-tkinter-design.md)
+[Back to guide](README.md) ·
 
 Settings provides **Simpan**, **Hapus login**, and **Tutup**. Simpan keeps the dialog open and only saves changes; automatic login happens on **Download SPT**. The Cek login/Batalkan cek buttons and the Alt+C shortcut were removed. `settings.origin.label` remains in the catalog, but the Satu origin is set by the application and is not a free field.
 
@@ -138,7 +138,7 @@ The active source is `spt_desktop/ui_copy.py` at the baseline commit, not the pr
 
 Current Settings captions: **Sumber detail SPT**, the **DOM** / **JSON** values, and **Buka folder log**. The mode's internal values are `dom` / `json-first`, not `json-hybrid`. The new JSON-hybrid desktop default does not change the CLI/library default without the option (DOM) and does not overwrite a valid saved choice. Do not show “semua data berasal dari JSON”, call a fallback a JSON success, or promise speed without evidence. Capture mode is not permission to bypass login/CAPTCHA/MFA.
 
-The legacy Tk widget shows the internal `msedge` / `chrome` values. The Qt Settings dropdown shows the catalog labels `settings.browser.edge` and `settings.browser.chrome`, with `msedge` / `chrome` retained as item data. `app.bugreport` is only contracted help text, not a button that automatically sends email or logs.
+The Qt Settings dropdown shows the catalog labels `settings.browser.edge` and `settings.browser.chrome`, with the internal `msedge` / `chrome` values retained as item data. `app.bugreport` is only contracted help text, not a button that automatically sends email or logs.
 
 <a id="pesan-bersyarat-bukan-dugaan"></a>
 ## Conditional messages, not guesses

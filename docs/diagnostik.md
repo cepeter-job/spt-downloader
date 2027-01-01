@@ -420,7 +420,7 @@ events; the schema still accepts legacy `manual` rows in old logs. The
   event is not repeated on every dialog poll.
 
 For results coming from the network, `duration_ms` measures the duration of
-the check call on a background thread, **not** including Tk scheduling,
+the check call on a background thread, **not** including Qt scheduling,
 dialog delay, or browser navigation. Events that only check UI status have no
 duration. Even if `update_available` is recorded, the application does **not
 automatically download or install** the executable. The log contains no

@@ -2,7 +2,7 @@
 import inspect
 import json
 import pytest
-from spt_desktop.app import DEFAULTS, load_preferences, save_preferences
+from spt_desktop.desktop_preferences import DEFAULTS, load_preferences, save_preferences
 from spt_desktop.worker import run_job
 from coretax_browser import collect_details, read_detail_checkpoint
 

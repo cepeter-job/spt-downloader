@@ -374,7 +374,6 @@ class SettingsDialog(_SettingsLayout, _StorageMaintenance, QDialog):
 
     def _browse(self):
         chooser = QFileDialog(self, copy_text('settings.storage_folder.label'), self.storage)
-        chooser.setOption(QFileDialog.Option.DontUseNativeDialog)
         chooser.setOption(QFileDialog.Option.ShowDirsOnly)
         chooser.setFileMode(QFileDialog.FileMode.Directory)
         chooser.fileSelected.connect(self._set_folder)

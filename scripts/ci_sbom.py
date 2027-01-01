@@ -69,24 +69,26 @@ def _principal(path):
         return 'python', 'validated frozen CPython self-test'
     if path.casefold() == 'tools/uv.exe':
         return 'uv', 'builder-verified bundled uv binary'
-    if _TCL_LIBRARY.fullmatch(name):
-        return 'tcl', 'validated frozen Tcl self-test'
-    if _TK_LIBRARY.fullmatch(name):
-        return 'tk', 'validated frozen Tk self-test'
     if path.casefold() in _QT_NATIVE:
         return _QT_NATIVE[path.casefold()], 'validated frozen Qt self-test'
     return None, 'PE file version resource'
 
 
-def _required_native(paths, frontend):
+def _legacy_gui_native(path):
+    name = PurePosixPath(path).name
+    return (name.casefold() == '_tkinter.pyd'
+            or bool(_TCL_LIBRARY.fullmatch(name))
+            or bool(_TK_LIBRARY.fullmatch(name)))
+
+
+def _required_native(paths):
     paths = {path.casefold() for path in paths}
+    if any(_legacy_gui_native(path) for path in paths):
+        return False
     principals = {_principal(path)[0] for path in paths}
     if not {'python', 'uv'} <= principals:
         return False
-    if frontend == 'qt-widgets':
-        return (_QT_NATIVE.keys() <= paths and not {'tcl', 'tk'} & principals
-                and not any(PurePosixPath(path).name == '_tkinter.pyd' for path in paths))
-    return frontend == 'tk' and {'tcl', 'tk'} <= principals and not _QT_NATIVE.keys() & paths
+    return _QT_NATIVE.keys() <= paths
 
 
 def make_sbom(*, build_info, executable_digest, native_files, runtime_packages,
@@ -96,8 +98,8 @@ def make_sbom(*, build_info, executable_digest, native_files, runtime_packages,
     validate_build_info(build_info)
     _digest(executable_digest)
     _digest(runtime_lock_digest)
-    frontend = 'qt-widgets' if 'qt' in versions else 'tk'
-    gui_versions = ('qt', 'pyside6', 'shiboken6') if frontend == 'qt-widgets' else ('tcl', 'tk')
+    frontend = 'qt-widgets'
+    gui_versions = ('qt', 'pyside6', 'shiboken6')
     if any(not re.fullmatch(r'\d+\.\d+\.\d+', str(versions.get(key, '')))
            for key in ('python', 'uv', 'pyinstaller', *gui_versions)):
         raise ValueError('SBOM requires observed interpreter, GUI, uv and builder versions.')
@@ -126,7 +128,7 @@ def make_sbom(*, build_info, executable_digest, native_files, runtime_packages,
         if version:
             component['version'] = str(version)
         components.append(component)
-    if not _required_native(seen, frontend):
+    if not _required_native(seen):
         raise ValueError('SBOM lacks its required native GUI inventory or includes a mixed GUI.')
     if not {'playwright', 'openpyxl'} <= runtime_packages.keys():
         raise ValueError('SBOM is missing the managed worker dependency scope.')
@@ -175,8 +177,8 @@ def _validated_frontend(data, build_info, executable_digest, frontend):
             or component.get('hashes') != [{'alg': 'SHA-256', 'content': _digest(executable_digest)}]):
         raise ValueError('Distribution SBOM does not match the executable and build identity.')
     properties = _property_map(metadata.get('properties'))
-    recorded_frontend = properties.get('spt:frontend', 'tk')
-    if frontend is not None and frontend != recorded_frontend:
+    recorded_frontend = properties.get('spt:frontend')
+    if recorded_frontend != 'qt-widgets' or (frontend is not None and frontend != recorded_frontend):
         raise ValueError('Distribution SBOM frontend does not match the frozen report.')
     if (properties.get('spt:run_id') != build_info['run_id']
             or properties.get('spt:run_attempt') != str(build_info['run_attempt'])
@@ -218,7 +220,7 @@ def validate_sbom(data, *, build_info, executable_digest, frontend=None):
             worker[item.get('name')] = item.get('version')
         else:
             raise ValueError('Distribution SBOM contains an unknown delivery scope.')
-    if (len(native) != len(set(native)) or not _required_native(native, recorded_frontend)
+    if (len(native) != len(set(native)) or not _required_native(native)
             or not {'playwright', 'openpyxl'} <= worker.keys()):
         raise ValueError('Distribution SBOM lacks its required native and worker inventory.')
 
@@ -261,7 +263,7 @@ def create(folder, python_version):
     from spt_desktop.runtime import UV_VERSION
 
     folder = Path(folder)
-    report = checked_report(folder, python_version, require_qt=True)
+    report = checked_report(folder, python_version)
     identity = checked_build_info(folder)
     executable = folder / 'SPTDownloader.exe'
     root = Path(__file__).resolve().parents[1]
