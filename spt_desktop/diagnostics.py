@@ -70,7 +70,7 @@ EVENTS = frozenset({
     'audit_program.catalog_read_failed', 'audit_program.catalog_entry_skipped',
     'audit_program.catalog_section_failed', 'audit_program.data_shape_drift',
     'audit_program.draft_catalog_mismatch', 'audit_program.local_draft_cleanup_failed',
-    'audit_program.local_draft_marked_obsolete',
+    'audit_program.local_draft_marked_obsolete', 'my_cases.list_partial',
 })
 # Reviewed generic dropdown captions only. Never accept a saved caption or a
 # DOM string as evidence that it is safe to record.
@@ -571,6 +571,10 @@ ENUMS = {
                        'audit_program'}),
     'operation': frozenset({'export', 'faktur', 'login_check', 'offline', 'resume', 'kkp',
                              'kkp_ews', 'kkp_ews_upload', 'audit_program', 'my_cases'}),
+    'my_cases_selection': frozenset({'audit_program', 'kkp', 'list'}),
+    'my_cases_partial_reason': frozenset({'duplicate_row', 'total_changed',
+                                          'total_mismatch', 'page_limit',
+                                          'years_incomplete'}),
     'status': frozenset({'COMPLETE', 'PARTIAL', 'CANCELLED', 'BLOCKED', 'ERROR',
                         'LOGIN_OK', 'LOGIN_UNVERIFIED', 'LOGIN_MANUAL', 'LOGIN_BLOCKED', 'LOGIN_ERROR'}),
     'kind': frozenset({'selection', 'overwrite', 'upload', 'start', 'stop', 'kkp',
@@ -615,6 +619,7 @@ COUNTERS = frozenset({
     'kkp_grid_expected_first', 'kkp_grid_first', 'kkp_grid_last', 'kkp_grid_total', 'kkp_grid_rows',
     'kkp_grid_pages', 'kkp_grid_read_timeouts', 'kkp_api_status',
     'audit_program_api_status', 'audit_program_catalog_skipped',
+    'my_cases_total', 'my_cases_admitted', 'my_cases_rows', 'my_cases_pages',
     'faktur_header_rows', 'faktur_header_count', 'faktur_header_index', 'faktur_header_colspan',
     'faktur_header_rowspan', 'faktur_header_descendants', 'faktur_header_attributes',
     'faktur_result_month', 'faktur_result_cells', 'faktur_result_cell', 'faktur_result_colspan',
@@ -819,7 +824,7 @@ def _safe_fields(fields):
     for name in ('cli_search_control_visible', 'headless',
                  'accepted', 'submitted', 'cached', 'panel_controlled', 'href_present',
                  'handler_present', 'kkp_focus_start', 'kkp_focus_end', 'kkp_renderer_stall',
-                 'kkp_ews_unblock'):
+                 'kkp_ews_unblock', 'my_cases_years_incomplete'):
         if type(fields.get(name)) is bool:
             result[name] = fields[name]
     return result
