@@ -4518,6 +4518,11 @@ def _json_output_layout(run):
     return layout
 
 
+def _require_published_layout(published, layout):
+    if published and layout != JSON_OUTPUT_LAYOUT:
+        raise JsonSafetyError('Unsupported JSON output layout')
+
+
 def _require_json_output_layout(run):
     if run.get('json_output_layout') != JSON_OUTPUT_LAYOUT:
         raise JsonSafetyError('Unsupported JSON output layout')
@@ -4554,8 +4559,7 @@ def checkpoint_bodies(folder, capture, record, scope, *, published=False,
         guard.include({parent: _ordinary_directory(parent)
                        for parent in reversed([directory, *directory.parents])})
 
-    if published and output_layout != JSON_OUTPUT_LAYOUT:
-        raise JsonSafetyError('Unsupported JSON output layout')
+    _require_published_layout(published, output_layout)
 
     def read(guard, name, maximum):
         if check_cancel:
@@ -4821,6 +4825,12 @@ def verify_existing_json(run, folder):
         return
     selected = {item['relative_path']: item
                 for _, _, items in entries for item in items}
+    # A conflicting copy at the retired ordinal path for the same attempt
+    # refuses too; it is never read as published input.
+    for item in selected.values():
+        ordinal_path = 'json/' + item['source_path'].removeprefix('returns/json/')
+        if ordinal_path not in selected:
+            selected[ordinal_path] = {**item, 'relative_path': ordinal_path}
     root = Path(folder).absolute()
     if '..' in root.parts:
         raise JsonSafetyError('Unsafe JSON evidence destination')

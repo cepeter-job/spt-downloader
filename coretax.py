@@ -260,6 +260,16 @@ def verify_outputs(run, folder, *, allow_extra=False, staging=None):
         _verify_workbook_outputs(run, folder, allow_extra=allow_extra, staging=staging)
 
 
+def _validate_previous_scope(previous, run):
+    scope_keys = ('npwp', 'year', 'year_basis')
+    if (not isinstance(previous, dict) or
+            any(previous.get(key) != run.get(key) for key in scope_keys)):
+        raise FileExistsError('Output scope differs from existing run.json; use a new output folder')
+    if previous.get('output_json') and previous.get('json_output_layout') != JSON_OUTPUT_LAYOUT:
+        raise FileExistsError('Existing output layout is unsupported; use a new output folder')
+    return previous
+
+
 def _check_output_scope(run, folder, staging=None):
     """Pastikan checkpoint dan header Excel lama membuktikan scope yang sama."""
     verify_existing_json(run, folder)
@@ -268,14 +278,8 @@ def _check_output_scope(run, folder, staging=None):
         raise FileExistsError('Output scope cannot be a symbolic link')
     previous = None
     if scope_file.exists():
-        previous = coretax_run_json.load_run_json(scope_file)
-        scope_keys = ('npwp', 'year', 'year_basis')
-        if (not isinstance(previous, dict) or
-                any(previous.get(key) != run.get(key) for key in scope_keys)):
-            raise FileExistsError('Output scope differs from existing run.json; use a new output folder')
-        published_json = previous.get('output_json')
-        if published_json and previous.get('json_output_layout') != JSON_OUTPUT_LAYOUT:
-            raise FileExistsError('Existing output layout is unsupported; use a new output folder')
+        previous = _validate_previous_scope(
+            coretax_run_json.load_run_json(scope_file), run)
     expected = {'resume.xlsx', *workbook_groups(run)}
     if mpn_filename(run) is not None:
         expected.add(mpn_filename(run))

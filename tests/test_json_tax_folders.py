@@ -134,13 +134,19 @@ def test_retired_offline_reexport_refuses_missing_layout(tmp_path, in_place):
     legacy_export(run, source)
     old = {name: (source / name).read_bytes() for name in run['output_json']}
     target = source if in_place else tmp_path / 'new'
-    with pytest.raises((RuntimeError, ValueError)):
-        coretax.main(['--from-json', str(source / 'run.json'), '--output', str(target),
-                      '--detail-source', 'json-first'])
+    if in_place:
+        # Destination manifest guard fires before source custody.
+        with pytest.raises(FileExistsError, match='Existing output layout is unsupported'):
+            coretax.main(['--from-json', str(source / 'run.json'), '--output', str(target),
+                          '--detail-source', 'json-first'])
+    else:
+        with pytest.raises(JsonSafetyError, match='Unsupported JSON output layout'):
+            coretax.main(['--from-json', str(source / 'run.json'), '--output', str(target),
+                          '--detail-source', 'json-first'])
     assert all((source / name).read_bytes() == data for name, data in old.items())
 
 
-@pytest.mark.parametrize('location', ['named'])
+@pytest.mark.parametrize('location', ['legacy', 'named'])
 @pytest.mark.parametrize('which', ['manifest', 'body'])
 def test_changed_selected_evidence_in_either_layout_blocks_replacement(tmp_path, location, which):
     source = tmp_path / 'source'
@@ -155,10 +161,12 @@ def test_changed_selected_evidence_in_either_layout_blocks_replacement(tmp_path,
     target = final / relative
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_bytes(b'{"SYNTHETIC":"CHANGED SELECTED"}')
-    before = {p.relative_to(final).as_posix(): p.read_bytes() for p in final.rglob('*.xlsx')}
+    before = {p.relative_to(final).as_posix(): p.read_bytes()
+              for p in final.rglob('*') if p.is_file()}
     with pytest.raises((RuntimeError, ValueError)):
         output.publish_workbooks(run, source, tmp_path / 'Downloads', 'replacement', overwrite=True)
-    assert {p.relative_to(final).as_posix(): p.read_bytes() for p in final.rglob('*.xlsx')} == before
+    assert {p.relative_to(final).as_posix(): p.read_bytes()
+            for p in final.rglob('*') if p.is_file()} == before
 
 
 @pytest.mark.parametrize('location', ['named'])
