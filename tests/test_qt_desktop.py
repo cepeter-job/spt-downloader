@@ -650,12 +650,21 @@ def test_export_complete_refreshes_resume_availability_to_blocked(
         window.close()
 
 
-def test_workspace_scope_identity_uses_catalog_template(qt):
+def test_workspace_scope_identity_uses_catalog_template(qt, monkeypatch):
     from types import SimpleNamespace
 
+    from spt_desktop import qt_workspace
     from spt_desktop.qt_workspace import WorkspaceWindow
-    from spt_desktop.ui_copy import format_text
 
+    real_format_text = qt_workspace.format_text
+    expected_identity = 'SYNTHETIC CATALOG 0000000000000001::SYN-A'
+
+    def synthetic_format_text(key, **values):
+        if key == 'workspace.case_identity':
+            return f"SYNTHETIC CATALOG {values['npwp']}::{values['case_number']}"
+        return real_format_text(key, **values)
+
+    monkeypatch.setattr(qt_workspace, 'format_text', synthetic_format_text)
     window = WorkspaceWindow({'cases': lambda: None, 'spt': lambda: None}, lambda *_: None)
     case = SimpleNamespace(
         name='PT Contoh Fiktif', npwp='0000000000000001', case_number='SYN-A',
@@ -664,8 +673,7 @@ def test_workspace_scope_identity_uses_catalog_template(qt):
         window.set_cases(
             [('SYN-A', 'PT Contoh Fiktif', ('2025',))],
             selected_case='SYN-A', year='2025', context={'SYN-A': case})
-        assert window.scope_identity.text() == format_text(
-            'workspace.case_identity', npwp='0000000000000001', case_number='SYN-A')
+        assert window.scope_identity.text() == expected_identity
     finally:
         window.close()
 
