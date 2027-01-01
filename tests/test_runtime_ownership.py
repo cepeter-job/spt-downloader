@@ -264,6 +264,7 @@ def test_startup_normalization_runs_after_lock_and_before_app(monkeypatch, tmp_p
         return nullcontext()
 
     monkeypatch.setattr(spt_qt, 'QApplication', lambda args: Application())
+    monkeypatch.setattr(spt_qt, 'apply_theme', lambda application: None)
     monkeypatch.setattr(spt_qt, 'normalize_process_owner', lambda: seen.append('owner'))
     monkeypatch.setattr(spt_qt.diagnostics, 'default_root', lambda: tmp_path)
     monkeypatch.setattr(spt_qt.diagnostics, 'session', session)
@@ -323,6 +324,7 @@ def test_default_owner_runs_before_diagnostic_session(monkeypatch, tmp_path, fai
             return 0
 
     monkeypatch.setattr(spt_qt, 'QApplication', lambda args: Application())
+    monkeypatch.setattr(spt_qt, 'apply_theme', lambda application: None)
     monkeypatch.setattr(spt_qt, 'normalize_process_owner', owner)
     monkeypatch.setattr(spt_qt.diagnostics, 'default_root', lambda: None)
     monkeypatch.setattr(spt_qt.diagnostics, 'session', session)
