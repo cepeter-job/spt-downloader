@@ -79,8 +79,19 @@ def _check_audit_editor(window):
     window.selection = window.selection.with_cases({'partial': False, 'rows': [
         ['0000000000000000', 'Synthetic WP', '2025', 'SYN-A', 'Create Audit Program'],
     ]}).select('SYN-A', '2025')
+    scope = window.selection.scope
+    window.set_cases(
+        [(scope.case_number, scope.case.name, (scope.year,))],
+        selected_case=scope.case_number,
+        year=scope.year,
+        context={scope.case_number: scope.case},
+    )
     window.set_job_state(active=False, scoped=True, stopping=False)
-    window.editor_buttons['audit_program'].click()
+    audit_button = window.editor_buttons['audit_program']
+    require(audit_button.isEnabled(), 'Audit Program button is enabled for its exact workflow step')
+    require(audit_button.property('auditState') == 'eligible',
+            'Audit Program button uses the eligible green state')
+    audit_button.click()
     dialog = window._tool_dialog
     require(dialog is not None and dialog.isVisible(), 'Audit Program opens with the bundled catalog')
     require(dialog.scope_summary.text() == 'Synthetic WP · 2025', 'Audit Program shows the selected case and year')

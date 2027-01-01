@@ -68,6 +68,7 @@ class _WorkspaceScope:
         self._tool_dialog = None
         self._generator_case = None
         self._resume_scan = None
+        self._resume_status_scan = None
         self._resume_origin = None
         self._resuming = False
         self._close_prompt = None
@@ -82,6 +83,7 @@ class _WorkspaceScope:
             self._finish_cases(cached, 'cached')
         if startup_pruning and controller_factory is JobController:
             QTimer.singleShot(0, self._startup_prune)
+        self._refresh_resume_availability()
 
     def _startup_prune(self):
         keep = self.preferences['keep_jobs']
@@ -235,6 +237,7 @@ class _WorkspaceDialogs:
                 QTimer.singleShot(0, self.close)
             else:
                 self.settings_button.setFocus()
+                self._refresh_resume_availability()
             dialog.deleteLater()
 
         dialog.finished.connect(finished)
@@ -646,10 +649,30 @@ class _WorkspaceResume:
         future = self._executor.submit(resumable_jobs, self.workspace, check_cancel=check_cancel)
         self._resume_scan = deliver, cancelled, future
 
+    def _refresh_resume_availability(self):
+        if self._closing or self._tool_dialog is not None:
+            return
+        self._cancel_resume_status_scan()
+        cancelled = threading.Event()
+
+        def check_cancel():
+            if cancelled.is_set():
+                raise InterruptedError
+
+        future = self._executor.submit(resumable_jobs, self.workspace, check_cancel=check_cancel)
+        self._resume_status_scan = cancelled, future
+
     def _cancel_resume_scan(self):
         scan, self._resume_scan = self._resume_scan, None
         if scan is not None:
             _, cancelled, future = scan
+            cancelled.set()
+            future.cancel()
+
+    def _cancel_resume_status_scan(self):
+        scan, self._resume_status_scan = self._resume_status_scan, None
+        if scan is not None:
+            cancelled, future = scan
             cancelled.set()
             future.cancel()
 
@@ -665,10 +688,24 @@ class _WorkspaceResume:
             jobs = None
         deliver(jobs)
 
+    def _poll_resume_status(self):
+        scan = self._resume_status_scan
+        if scan is None or not scan[1].done():
+            return
+        _, future = scan
+        self._resume_status_scan = None
+        try:
+            jobs = future.result()
+        except (OSError, RuntimeError, ValueError) as error:
+            diagnostics.record('gui.poll_failed', error=error, level='WARNING')
+            jobs = []
+        self.set_resume_available(bool(jobs))
+
     def _populate_resume(self, dialog, jobs):
         if jobs is None:
             dialog.help_label.setText(copy_text('resume.error'))
             return
+        self.set_resume_available(bool(jobs))
         dialog.jobs = jobs
         dialog.model.replace([(job['npwp'], job['year'],
                                DETAIL_SOURCE_LABELS.get(job['detail_source'], job['detail_source']),
@@ -699,6 +736,7 @@ class _WorkspaceResume:
                         job['npwp'], job['year'], resume_origin=(source_job, identity), download='spt_resume')
 
     def _offer_resume(self, terminal_job, origin, jobs):
+        self.set_resume_available(bool(jobs))
         if (self._closing or self._poll_failed or self._close_prompt is not None
                 or self._tool_dialog is not None or self.controller.active
                 or self.controller.job_id != terminal_job):
@@ -817,19 +855,25 @@ class _WorkspaceJobs:
                     self._pending_task_monitors.add(monitor)
         message = event_display_message(event, operation)[:450]
         if kind == 'terminal':
-            self._refresh_case_folders()
-            self._dismiss_interaction()
-            self._refresh_results()
-            message = format_text('main.status.value1.value2', value1=state.terminal_status, value2=message)
-            if operation == 'kkp_ews' and state.terminal_status == 'COMPLETE':
-                message += '\n' + copy_text('tools.kkp_ews.folder_structure_note')
-            if (operation == 'export' and state.terminal_status == 'PARTIAL' and self._resume_origin
-                    and not (was_stopping or self._closing or self._poll_failed)):
-                terminal_job, origin = event['job_id'], self._resume_origin
-                self._scan_resume(lambda jobs: self._offer_resume(terminal_job, origin, jobs))
+            message = self._handle_export_terminal(event, operation, state, was_stopping, message)
         self._render_job(message)
         if state.consent:
             self._show_interaction(event, *state.consent)
+
+    def _handle_export_terminal(self, event, operation, state, was_stopping, message):
+        self._refresh_case_folders()
+        self._dismiss_interaction()
+        self._refresh_results()
+        message = format_text('main.status.value1.value2', value1=state.terminal_status, value2=message)
+        if operation == 'kkp_ews' and state.terminal_status == 'COMPLETE':
+            message += '\n' + copy_text('tools.kkp_ews.folder_structure_note')
+        if (operation == 'export' and state.terminal_status == 'PARTIAL' and self._resume_origin
+                and not (was_stopping or self._closing or self._poll_failed)):
+            terminal_job, origin = event['job_id'], self._resume_origin
+            self._scan_resume(lambda jobs: self._offer_resume(terminal_job, origin, jobs))
+        elif operation == 'export':
+            self._refresh_resume_availability()
+        return message
 
     def _show_interaction(self, event, kind, request_id):
         if self._closing or self._poll_failed or self.interaction is not None:
@@ -989,6 +1033,7 @@ class QtWorkspaceApp(_WorkspaceScope, _WorkspaceDialogs, _GeneratorDialogs, _Gen
             self._poll_case_folders()
             self._poll_results()
             self._poll_resume()
+            self._poll_resume_status()
         except Exception as error:
             diagnostics.record('gui.poll_failed', error=error, level='ERROR')
             if not self._poll_failed:
@@ -1030,6 +1075,7 @@ class QtWorkspaceApp(_WorkspaceScope, _WorkspaceDialogs, _GeneratorDialogs, _Gen
             self._timer.stop()
             self._cancel_case_folders()
             self._cancel_resume_scan()
+            self._cancel_resume_status_scan()
             self._invalidate_evidence()
             self._executor.shutdown(wait=False, cancel_futures=True)
             self.controller.close()

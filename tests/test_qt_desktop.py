@@ -269,6 +269,169 @@ def test_workspace_scope_summary_and_change_controls(qt):
         window.close()
 
 
+@pytest.mark.parametrize('step', [
+    'Other Step',
+    'Create Audit Program ',
+    'create audit program',
+])
+def test_audit_program_button_stays_red_for_non_exact_workflow_step(qt, step):
+    from spt_desktop.qt_workspace import WorkspaceWindow
+    from spt_desktop.ui_copy import copy_text
+    from spt_desktop.workspace_scope import WorkspaceCase
+
+    opens = []
+    window = WorkspaceWindow(
+        {'cases': lambda: None, 'audit_program': lambda: opens.append(True)},
+        lambda *_: None,
+    )
+    button = window.editor_buttons['audit_program']
+    try:
+        assert not button.isEnabled()
+        assert button.property('auditState') == 'blocked'
+        assert button.toolTip() == copy_text('audit_program.error.workspace_scope')
+        button.click()
+        assert opens == []
+
+        window.set_cases(
+            [('SYN-A', 'Synthetic WP', ('2025',))],
+            selected_case='SYN-A',
+            year='2025',
+            context={'SYN-A': WorkspaceCase(
+                '0000000000000000', 'Synthetic WP', 'SYN-A', step)},
+        )
+
+        assert not button.isEnabled()
+        assert button.property('auditState') == 'blocked'
+        button.click()
+        assert opens == []
+    finally:
+        window.close()
+
+
+def test_audit_program_button_turns_green_for_exact_workflow_step(qt):
+    from spt_desktop.qt_workspace import WorkspaceWindow
+    from spt_desktop.ui_copy import copy_text
+    from spt_desktop.workspace_scope import WorkspaceCase
+
+    opens = []
+    window = WorkspaceWindow(
+        {'cases': lambda: None, 'audit_program': lambda: opens.append(True)},
+        lambda *_: None,
+    )
+    button = window.editor_buttons['audit_program']
+    try:
+        window.set_cases([
+            ('SYN-OTHER', 'Other WP', ('2025',)),
+            ('SYN-AUDIT', 'Audit WP', ('2025',)),
+        ], selected_case='SYN-OTHER', year='2025', context={
+            'SYN-OTHER': WorkspaceCase(
+                '0000000000000001', 'Other WP', 'SYN-OTHER', 'Other Step'),
+            'SYN-AUDIT': WorkspaceCase(
+                '0000000000000002', 'Audit WP', 'SYN-AUDIT', 'Create Audit Program'),
+        })
+        assert not button.isEnabled()
+        assert button.property('auditState') == 'blocked'
+
+        window.case_picker.setCurrentIndex(1)
+        assert button.isEnabled()
+        assert button.property('auditState') == 'eligible'
+        assert button.toolTip() == copy_text('tools.audit_program.help')
+        button.click()
+        assert opens == [True]
+
+        window.set_job_state(active=True, scoped=True, stopping=False)
+        assert not button.isEnabled()
+        assert button.property('auditState') == 'eligible'
+
+        window.set_job_state(active=False, scoped=True, stopping=False)
+        assert button.isEnabled()
+
+        window.case_picker.setCurrentIndex(0)
+        assert not button.isEnabled()
+        assert button.property('auditState') == 'blocked'
+    finally:
+        window.close()
+
+
+def test_resume_button_is_red_until_verified_checkpoint_exists(qt):
+    from spt_desktop.qt_workspace import WorkspaceWindow
+    from spt_desktop.ui_copy import copy_text
+
+    opens = []
+    window = WorkspaceWindow(
+        {'cases': lambda: None, 'resume': lambda: opens.append(True)},
+        lambda *_: None,
+    )
+    button = window.editor_buttons['resume']
+    try:
+        assert not button.isEnabled()
+        assert button.property('resumeState') == 'blocked'
+        assert button.toolTip() == copy_text('tools.resume.empty')
+        button.click()
+        assert opens == []
+
+        window.set_resume_available(True)
+        assert button.isEnabled()
+        assert button.property('resumeState') == 'eligible'
+        assert button.toolTip() == copy_text('tools.resume.choose')
+        button.click()
+        assert opens == [True]
+
+        window.set_job_state(active=True, scoped=True, stopping=False)
+        assert not button.isEnabled()
+        assert button.property('resumeState') == 'eligible'
+
+        window.set_job_state(active=False, scoped=True, stopping=False)
+        assert button.isEnabled()
+
+        window.set_resume_available(False)
+        assert not button.isEnabled()
+        assert button.property('resumeState') == 'blocked'
+    finally:
+        window.close()
+
+
+@pytest.mark.parametrize('jobs,expected', [
+    ([], 'blocked'),
+    ([{'job_id': 'a' * 32}], 'eligible'),
+])
+def test_qt_resume_button_availability_comes_from_resume_scanner(
+        qt, tmp_path, monkeypatch, jobs, expected):
+    from spt_desktop import qt_app
+
+    def scan(_workspace, *, check_cancel):
+        check_cancel()
+        return jobs
+
+    monkeypatch.setattr(qt_app, 'resumable_jobs', scan)
+
+    class Controller:
+        active = False
+        job_id = None
+        operation = 'export'
+
+        def __init__(self, _workspace, _callback):
+            pass
+
+        def close(self):
+            pass
+
+    window = qt_app.QtWorkspaceApp(
+        tmp_path, controller_factory=Controller, automatic_updates=False)
+    window._timer.stop()
+    button = window.editor_buttons['resume']
+    try:
+        assert not button.isEnabled()
+        assert button.property('resumeState') == 'blocked'
+        assert window._resume_status_scan is not None
+        window._resume_status_scan[1].result(timeout=5)
+        window._poll_resume_status()
+        assert button.property('resumeState') == expected
+        assert button.isEnabled() is (expected == 'eligible')
+    finally:
+        window.close()
+
+
 @pytest.mark.parametrize('copy', [False, True], ids=['open-folder', 'copy-path'])
 def test_use_folder_blocks_shell_and_clipboard_when_faktur_evidence_changes(
         qt, tmp_path, monkeypatch, copy):
@@ -1388,6 +1551,8 @@ def test_qt_manual_resume_uses_the_selected_checkpoint(qt, tmp_path, monkeypatch
     window = qt_app.QtWorkspaceApp(tmp_path, controller_factory=Controller, automatic_updates=False)
     window._timer.stop()
     try:
+        window._resume_status_scan[1].result(timeout=5)
+        window._poll_resume_status()
         window._finish_cases({'partial': False, 'rows': [
             [npwp, 'First case', '2024', 'SYN-A', 'Audit'],
             [resumed_npwp, 'Second case', '2025', 'SYN-B', 'Audit'],
@@ -2006,9 +2171,12 @@ def test_qt_audit_requires_an_eligible_workspace_scope(qt_audit):
     window._finish_cases({'partial': False, 'rows': [
         ['0000000000000000', 'Synthetic WP', '2025', 'SYN-B', 'Another step'],
     ]}, 'complete')
+    audit_button = window.editor_buttons['audit_program']
     for index in (-1, 0):
         window.case_picker.setCurrentIndex(index)
-        window.editor_buttons['audit_program'].click()
+        assert not audit_button.isEnabled()
+        assert audit_button.property('auditState') == 'blocked'
+        window._show_audit_program()
         assert window._tool_dialog is None
         assert window.status.text() == copy_text('audit_program.error.workspace_scope')
     assert controller.case_reads == []
