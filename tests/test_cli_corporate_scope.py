@@ -79,7 +79,6 @@ def test_masa_scope_without_candidate_refuses(tmp_path):
 
 
 @pytest.mark.parametrize('argv', [
-    ['--spt-only', 'ppn', '--spt-badan-only'],
     ['--spt-only', 'bogus'],
     ['--spt-only', 'ppn', '--mpn-only'],
     ['--spt-only', 'ppn', '--detail-source', 'json-only'],
@@ -88,6 +87,13 @@ def test_masa_scope_without_candidate_refuses(tmp_path):
 def test_spt_only_rejects_invalid_or_incompatible_modes(argv):
     with pytest.raises(SystemExit, match='2'):
         coretax._main([*argv, '--non-interactive'])
+
+
+@pytest.mark.parametrize('flag', ['--spt-badan-only', '--pilot-l3b-direct-api'])
+def test_removed_cli_flags_are_unrecognized(flag, capsys):
+    with pytest.raises(SystemExit, match='2'):
+        coretax.parser().parse_args([flag])
+    assert f'unrecognized arguments: {flag}' in capsys.readouterr().err
 
 
 @pytest.mark.parametrize('mode', ['dom', 'json-only'])
@@ -152,13 +158,13 @@ def test_cli_runs_only_corporate_details_and_never_mpn(tmp_path, monkeypatch, mo
 
     monkeypatch.setattr(coretax, 'save_output', saved)
     code = coretax._main(['--npwp', inv['npwp'], '--year', '2025',
-                          '--output', str(output), '--spt-badan-only',
+                          '--output', str(output), '--spt-only', 'badan',
                           '--detail-source', mode, '--non-interactive'])
     assert code == 0
     assert selected_kinds == ['PPh Badan']
     assert (output / 'selection.json').exists()
     # The saved DOM/Corporate subset must survive resume, without MPN.
-    assert coretax._main(['--resume', str(output), '--spt-badan-only',
+    assert coretax._main(['--resume', str(output), '--spt-only', 'badan',
                           '--non-interactive']) == 0
     assert selected_kinds == ['PPh Badan', 'PPh Badan']
     assert captured_modes == [mode, mode]
@@ -169,7 +175,7 @@ def test_cli_runs_only_corporate_details_and_never_mpn(tmp_path, monkeypatch, mo
 
 @pytest.mark.parametrize('other_option', ['--inventory-only', '--from-json'])
 def test_corporate_only_disallows_non_detail_modes(tmp_path, other_option):
-    args = ['--spt-badan-only', other_option]
+    args = ['--spt-only', 'badan', other_option]
     if other_option == '--from-json':
         args.append(str(tmp_path / 'fake-run.json'))
     with pytest.raises(SystemExit, match='2'):
@@ -186,7 +192,7 @@ def test_corporate_only_resume_without_selection_fails_closed(tmp_path):
     (tmp_path / 'inventory.json').write_text(json.dumps(existing), encoding='utf-8')
     # No saved selection: a broad CLI run cannot be silently reinterpreted.
     with pytest.raises(SystemExit, match='2'):
-        coretax._main(['--resume', str(tmp_path), '--spt-badan-only',
+        coretax._main(['--resume', str(tmp_path), '--spt-only', 'badan',
                        '--non-interactive'])
 
 

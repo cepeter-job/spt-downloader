@@ -299,6 +299,45 @@ def test_corporate_checkpoint_replays_current_contract_before_reuse(tmp_path, mo
     assert checkpoint.read_bytes() == original
 
 
+def test_corporate_checkpoint_cannot_restore_retired_provider_pins(tmp_path, monkeypatch):
+    from coretax_build_pins import DECEMBER_7_CORPORATE_BUILDS
+
+    case = Scenario(tmp_path, monkeypatch)
+    result = case.collect()
+    assert result['complete'] is True
+    checkpoint = tmp_path / 'returns' / '0001.json'
+    saved = json.loads(checkpoint.read_text(encoding='utf-8'))
+    audit = saved['detail_source']
+    manifest_ref = audit['capture']['manifest']
+    manifest_path = tmp_path / manifest_ref
+    manifest = json.loads(manifest_path.read_bytes())
+    identity = {key: manifest[key] for key in ('attempt', 'record_id', 'source_url', 'detail_url')}
+    manifest['clock_interval'] = {
+        'attempt': identity['attempt'], 'start_ms': 0, 'end_ms': 1, 'timezone': 'Asia/Jakarta',
+    }
+    manifest['component_lifetime'] = {
+        **identity, 'kind': 'corporate-submitted-spa-v1', 'transition_count': 1,
+        'same_document': True, 'source_owner': True, 'detail_owner': True,
+    }
+    manifest['corporate_reference_providers'] = {
+        **identity, 'kind': 'corporate-reference-providers-v1',
+        'builds': DECEMBER_7_CORPORATE_BUILDS,
+    }
+    manifest_bytes = json.dumps(manifest).encode('utf-8')
+    manifest_path.write_bytes(manifest_bytes)
+    digest = hashlib.sha256(manifest_bytes).hexdigest()
+    audit['capture'] = {**manifest, 'manifest': manifest_ref, 'manifest_sha256': digest}
+    audit['corporate_registry']['manifest_sha256'] = digest
+    checkpoint.write_text(json.dumps(saved), encoding='utf-8')
+    original = checkpoint.read_bytes()
+
+    with pytest.raises(native.JsonSafetyError, match='Captured corporate reference providers are invalid'):
+        driver.read_detail_checkpoint(checkpoint, result['records'][0], corpus.SCOPE,
+                                      detail_source='json-first')
+    assert checkpoint.read_bytes() == original
+    assert manifest_path.read_bytes() == manifest_bytes
+
+
 @pytest.mark.parametrize('mode', ['dom', 'json-first'])
 def test_old_dom_checkpoint_remains_readable_and_is_not_relabelled_json(tmp_path, monkeypatch, mode):
     target = collector()

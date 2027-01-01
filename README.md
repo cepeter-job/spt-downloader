@@ -253,7 +253,7 @@ Ordinary all-years direct API (`--mpn-direct-api` without `--mpn-scoped-only`): 
 <a id="eksperimen-api-first-l3-b"></a>
 ### L3-B API-first experiment
 
-Use `--spt-badan-only --detail-source json-first --l3b-api-first` for a new CLI capture with the application-owned browser. This opt-in mode verifies the first L3-B page and DOM footer against the original response, then retrieves later pages directly through the API without clicking the paginator. Requests must come from a verified document, identity, and query; only the First offset may change. Original responses are still stored by the observer for native projection and checkpoint replay.
+Use `--spt-only badan --detail-source json-first --l3b-api-first` for a new CLI capture with the application-owned browser. This opt-in mode verifies the first L3-B page and DOM footer against the original response, then retrieves later pages directly through the API without clicking the paginator. Requests must come from a verified document, identity, and query; only the First offset may change. Original responses are still stored by the observer for native projection and checkpoint replay.
 
 If the browser profile stores a previous page size or position, the application checks the initial query and paginator controls on the same table. The application selects size 10 through the UI control, then presses First if still needed, with a 30-second reset limit within the acquisition budget. Every action must produce a new response bound to the document and SPT identity. Initial packets of other sizes are still kept as initialization evidence; the count and all row values at their positions must match the native packet. Those packets are not counted as additional rows. Reset or reconciliation failure refuses the native path. The corporate.l3b_native_pagination log records size, offset, and total; corporate.l3b_native_acquisition records the l3b_native_gate category.
 
@@ -263,7 +263,6 @@ Read-only in-page POSTs may be repeated by the transport on transient outcomes (
 
 Check detail_source.used and corporate.l3b_native_acquisition in the private checkpoint/log. CLI default remains unchanged. The desktop JSON path has a separate opt-in L3-B attachment-progress pilot (`SPT_L3B_ATTACHMENT_PILOT=1`), not a default expansion. See the [project status](docs/status-2026-12-25.md#live-acceptance) for scope and gaps. This CLI flag is not available for resume, offline, inventory-only, or json-only.
 
-Retirement note: the `--pilot-l3b-direct-api` flag for the DOM-only L3-B comparison pilot has been removed. The parser still recognizes it but refuses it with a migration message before the browser starts. That pilot retrieved a fresh L3-B table through the DOM and then compared it with direct read requests; `--l3b-api-first` is the native API-first acquisition path for `json-first`, not a silent alias. Use `--spt-badan-only --detail-source json-first --l3b-api-first` for native acquisition.
 For L9 in the same experimental mode, each GroupType read query is initialized independently to First=0, without changing paginator configuration or browser storage. Only sizes 10 or 50 already observed in that group's original query are used; all other parameters are retained. Valid old pages are retrieved again after reset and must be identical to the original bytes. Empty responses beyond the total are still stored as initialization dependencies (not coverage pages), must precede the new zero page, and their count must equal the group total. There are no added endpoints or reduced identity, authorization, catalog, coverage, projection, and replay validations. The L9 budget is 120 seconds for all groups, at most 8 seconds per request and a 4 MiB response limit. The L9 default mode is unchanged.
 
 L10-A accepts verified original page sizes 10 or 50, with consistent size, sequential offsets from zero, and exact row counts and totals. All original queries and responses remain bound to the document, catalog, and registry; final validation and replay use the same contract. There are no active L10-A request parameter changes.
@@ -279,7 +278,7 @@ Native speed and success still need to be proven in live acceptance.
 <a id="pagination-langsung-grid-masa-dan-pph-2126"></a>
 ### Direct pagination for Masa and PPh 21/26 grids
 
-A new CLI retrieval with `--detail-source json-first` and the application-owned browser (without `--spt-badan-only`, `--mpn-only`, `--inventory-only`, `--resume`, `--from-json`, `--reuse-browser`, or `--reset-build-pins`) now enables direct pagination for all three grid families by default. New Desktop GUI `json-first` jobs use the same default; desktop DOM mode stays passive. Use `--masa-api-first [ppn|unifikasi|pph21|all]` to select a specific family, or `--no-masa-api-first` to return to the passive `json-first` path in the CLI.
+A new CLI retrieval with `--detail-source json-first` and the application-owned browser (without `--spt-only badan`, `--mpn-only`, `--inventory-only`, `--resume`, `--from-json`, `--reuse-browser`, or `--reset-build-pins`) enables direct pagination for all three grid families by default. New Desktop GUI `json-first` jobs use the same default; desktop DOM mode stays passive. Use `--masa-api-first [ppn|unifikasi|pph21|all]` to select a specific family, or `--no-masa-api-first` to return to the passive `json-first` path in the CLI.
 
 For each reviewed paged grid (the six PPN `loadndvat` grids, five PPh Unifikasi `loadwtr` grids, and seven PPh 21/26 `loadarticle2126` attachment grids), the observer still opens the tab in the browser, verifies headers, groups, and SPT identity, then matches the total in `.p-paginator-current` against the initial packet before retrieving only unavailable offsets through read APIs in the same document. Complete initial pages are not resent. The PPN Induk layout table, Unifikasi Induk `income-taxes` tree, `lc-grid/footer` footer, PPh 21/26 Induk prefill (`onManualClick=false`), and `Branch ID Summary` are unchanged.
 
@@ -293,15 +292,15 @@ If the CLI stops with exit code 1 before inventory, check the phase.failed event
 <a id="live-test-cli-khusus-spt-badan"></a>
 ### SPT Badan-only CLI live test
 
-Use `--spt-badan-only --detail-source dom` to limit the **opened details** to SPT list rows whose `Jenis Pajak` is exactly `PPh Badan`. Example:
+Use `--spt-only badan --detail-source dom` to limit the **opened details** to SPT list rows whose `Jenis Pajak` is exactly `PPh Badan`. Example:
 
 ```bat
-.venv\Scripts\python.exe coretax.py --npwp NPWP_16_DIGIT_ANDA --year 2025 --year-basis period --detail-source dom --spt-badan-only --output "%LOCALAPPDATA%\SPTDownloader-CLI\badan-2025-baru" --profile "%LOCALAPPDATA%\SPTDownloader-CLI\profile"
+.venv\Scripts\python.exe coretax.py --npwp NPWP_16_DIGIT_ANDA --year 2025 --year-basis period --detail-source dom --spt-only badan --output "%LOCALAPPDATA%\SPTDownloader-CLI\badan-2025-baru" --profile "%LOCALAPPDATA%\SPTDownloader-CLI\profile"
 ```
 
-For types other than Badan, replace `--spt-badan-only` with `--spt-only pph21`, `--spt-only unifikasi`, or `--spt-only ppn` (`--spt-only badan` is equivalent to the old alias). Each scope retrieves only that type's details, skips MPN, and stores selected IDs that can be continued with `--resume`.
+For other types, use `--spt-only pph21`, `--spt-only unifikasi`, or `--spt-only ppn`. Each scope retrieves only that type's details, skips MPN, and stores selected IDs for `--resume`.
 
-To test **strict JSON** without DOM fallback, use `--detail-source json-only` together with `--spt-badan-only`. This mode is **SPT Badan CLI only**; the GUI does not show the new option. If JSON source coverage is incomplete/unverified, the result stays **PARTIAL (exit code 2)** and the JSON checkpoint is retained, rather than replacing data with DOM values. SPT list metadata, UI form-binding observation, and financial PDF download still use the existing read-only flow; `json-only` limits the **source of SPT detail form/table values**, not the entire browser interaction.
+To test **strict JSON** without DOM fallback, use `--detail-source json-only` together with `--spt-only badan`. This mode is **SPT Badan CLI only**; the GUI does not offer it. If JSON source coverage is incomplete/unverified, the result stays **PARTIAL (exit code 2)** and the JSON checkpoint is retained, rather than replacing data with DOM values. SPT list metadata, UI form-binding observation, and financial PDF download still use the existing read-only flow; `json-only` limits the **source of SPT detail form/table values**, not the entire browser interaction.
 
 PowerShell example from the checkout root (variables contain the appropriate local values):
 
@@ -311,17 +310,16 @@ PowerShell example from the checkout root (variables contain the appropriate loc
   --year 2025 `
   --year-basis period `
   --detail-source json-only `
-  --spt-badan-only `
+  --spt-only badan `
   --output $output `
   --profile $profile
 ```
 
-Continue that result with `--resume $output --spt-badan-only`; the `json-only` mode is taken from `selection.json`. Always use a new output folder to compare JSON-only, JSON-first, and DOM.
+Continue that result with `--resume $output --spt-only badan`; the `json-only` mode is taken from `selection.json`. Always use a new output folder to compare JSON-only, JSON-first, and DOM.
 
 The CLI must still read **metadata of the entire SPT Dilaporkan list** to determine the correct document type. Only PPh Badan records are opened, without retrieving SPT Masa details or MPN. The exact record selection is stored in `selection.json` with the inventory digest and selected source mode before the first View action. If there is no PPh Badan in the inventory, the CLI refuses rather than retrieving another type. A COMPLETE result only indicates that the entire **selected SPT type scope** (in this example PPh Badan) succeeded, not completeness of other SPT types or MPN; `resume.xlsx` still contains the broad inventory audit as context.
 
-To continue this job, use `--resume FOLDER_HASIL
---spt-badan-only` (or `--spt-only jenis-yang-sama`) and the same browser profile. The scope is stored atomically in `selection.json` with the selected IDs and is also recorded in `run.json`; a resume without a scope flag, or with a different type, is refused before the browser opens. A matching resume continues only that type subset and still does not retrieve MPN. Do not manually edit `inventory.json`, `selection.json`, or `run.json`. Use a new result folder for the comparison live test.
+To continue this job, use `--resume FOLDER_HASIL --spt-only badan` and the same browser profile. The scope is stored atomically in `selection.json` with the selected IDs and is also recorded in `run.json`; a resume without a scope flag, or with a different type, is refused before the browser opens. A matching resume continues only that type subset and still does not retrieve MPN. Do not manually edit `inventory.json`, `selection.json`, or `run.json`. Use a new result folder for the comparison live test.
 
 <a id="penggunaan-ulang-browser-cdp-khusus-pengguna-ahli"></a>
 ### CDP browser reuse (expert users only)

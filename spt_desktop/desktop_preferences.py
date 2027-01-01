@@ -6,7 +6,6 @@ from pathlib import Path
 from .controller import validate_detail_source
 from .credentials import ALLOWED_ORIGINS, LOGIN_ORIGIN
 from .job_pruning import DEFAULT_KEEP_JOBS, validate_keep_jobs
-from .paths import StorageFolderError
 from .ui_copy import copy_text
 
 
@@ -22,16 +21,6 @@ DETAIL_SOURCE_LABELS = {
 
 class UnsupportedDesktopDetailSourceError(ValueError):
     """A CLI-only detail source cannot be saved as a desktop preference."""
-
-
-def _settings_validation_message(error):
-    """Keep CLI-only mode errors distinct from unrelated settings errors."""
-    if isinstance(error, StorageFolderError):
-        return copy_text('settings.storage_folder.invalid')
-    key = ('settings.dialog.body.sumber.detail.hanya.cli'
-           if isinstance(error, UnsupportedDesktopDetailSourceError)
-           else 'settings.dialog.body.periksa.akun.password.dan.jumlah')
-    return copy_text(key)
 
 
 def load_preferences(root):

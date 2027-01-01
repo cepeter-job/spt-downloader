@@ -251,7 +251,7 @@ def test_offline_legacy_export_never_fetches_or_fabricates_mpn(tmp_path, monkeyp
 
 
 @pytest.mark.parametrize('flags', [
-    ['--year-basis', 'submission'], ['--spt-badan-only'], ['--inventory-only'],
+    ['--year-basis', 'submission'], ['--spt-only', 'badan'], ['--inventory-only'],
     ['--detail-limit', '1'], ['--detail-source', 'json-only'], ['--resume', 'unused'],
     ['--from-json', 'unused'], ['--reuse-browser', 'http://localhost:1234'],
     ['--pilot-direct-pagination'], ['--direct-pagination-baseline', 'unused'],

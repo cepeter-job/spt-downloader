@@ -45,13 +45,13 @@ MODES = {
         'detail_source': 'json-first',
     },
     'badan-l3b-api-first': {
-        'arguments': ('--spt-badan-only', '--detail-source', 'json-first', '--l3b-api-first'),
+        'arguments': ('--spt-only', 'badan', '--detail-source', 'json-first', '--l3b-api-first'),
         'scope': 'spt-badan-only',
         'tax_kind': 'PPh Badan',
         'detail_source': 'json-first',
     },
     'badan-json-only': {
-        'arguments': ('--spt-badan-only', '--detail-source', 'json-only'),
+        'arguments': ('--spt-only', 'badan', '--detail-source', 'json-only'),
         'scope': 'spt-badan-only',
         'tax_kind': 'PPh Badan',
         'detail_source': 'json-only',
