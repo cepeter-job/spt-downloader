@@ -21,8 +21,8 @@ from .faktur_receipt import hold_faktur_receipt, verify_faktur_folder
 from .output_windows import locked_file
 from .interaction import START_FRAME_LIMIT
 from .paths import (FAKTUR_AUDIT_NAME, FAKTUR_OUTPUT_FOLDER, FAKTUR_WORKBOOK_NAME,
-                    KKP_EWS_OUTPUT_FOLDER, SPT_EXPORT_FOLDER, downloads_folder,
-                    held_storage_folder)
+                    KKP_EWS_MONITOR, KKP_EWS_OUTPUT_FOLDER, SPT_EXPORT_FOLDER,
+                    downloads_folder, held_storage_folder, valid_kkp_ews_output)
 from .sedotan_kkp_package import check_package
 from .inventory_ranking import _selection_latest_iids, _selection_latest_period
 from .workspace_evidence import YEAR_ENTRY_LIMIT, hold_workspace_evidence
@@ -238,12 +238,22 @@ def _mpn_status(path, npwp, year) -> ResultStatus:
     return 'unverified'
 
 
-def _result_hint(folder) -> ResultStatus:
+def _kkp_ews_status(folder, downloads) -> ResultStatus:
+    path = folder / KKP_EWS_OUTPUT_FOLDER
     try:
-        folder.lstat()
+        path.lstat()
     except FileNotFoundError:
         return 'missing'
-    return 'unverified'
+    except OSError:
+        return 'unverified'
+    try:
+        if not valid_kkp_ews_output(path, downloads, '0' * 32):
+            return 'unverified'
+        from .kkp_monitor import read_monitor
+        read_monitor(path / KKP_EWS_MONITOR, lambda: False)
+    except (OSError, ValueError, RuntimeError):
+        return 'unverified'
+    return 'complete'
 
 
 def _faktur_section_matches(section, receipt):
@@ -308,7 +318,7 @@ def inspect_workspace(storage_folder, npwp, year, *, workspace=None) -> Workspac
             return invalid
         folder = _safe_path(roots[0] / str(year))
         with hold_workspace_evidence(folder) as proof:
-            scope = _inspect_year(folder, npwp, year, workspace)
+            scope = _inspect_year(folder, npwp, year, workspace, storage)
             if scope.folder is not None:
                 consolidation, blockers = _consolidation_proof(workspace, scope, npwp, year)
                 scope = replace(scope, proof=proof, consolidation=consolidation,
@@ -351,7 +361,7 @@ def _consolidation_proof(workspace, scope, npwp, year):
         return None, ('consolidation_unavailable',)
 
 
-def _inspect_year(folder, npwp, year, workspace=None):
+def _inspect_year(folder, npwp, year, workspace=None, downloads=None):
     spt, receipts = _spt_evidence(folder, npwp, year)
     mpn_file = f'MPN_{year}.xlsx'
     mpn = _mpn_status(folder / mpn_file, npwp, year)
@@ -359,7 +369,7 @@ def _inspect_year(folder, npwp, year, workspace=None):
         folder, workspace, npwp, year)
     results = WorkspaceInventory(
         spt=spt, mpn=mpn, faktur=faktur,
-        kkp_ews=_result_hint(folder / KKP_EWS_OUTPUT_FOLDER))
+        kkp_ews=_kkp_ews_status(folder, downloads))
     results = replace(results, blockers=_source_blockers(results, faktur_blocker))
     if 'unverified' in (spt, mpn):
         return results
@@ -367,7 +377,7 @@ def _inspect_year(folder, npwp, year, workspace=None):
     if mpn in ('complete', 'partial'):
         receipts.append(mpn_file)
     receipts.extend(faktur_receipts)
-    if receipts:
+    if receipts or results.kkp_ews == 'complete':
         return replace(results, folder=folder, receipts=tuple(receipts))
     return results
 

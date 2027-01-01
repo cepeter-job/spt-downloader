@@ -1325,17 +1325,54 @@ def test_qt_workspace_flow_arrows_turn_green_when_step_done(qt):
         window.set_results(folder, statuses, generation=window.results_generation)
         assert [arrow.property('flowState') for arrow in window.flow_arrows.values()] == [
             'done', 'done', 'done', '', '']
+        statuses = {**statuses, 'kkp_ews': 'unverified'}
+        window.set_results(folder, statuses, generation=window.results_generation)
+        assert [arrow.property('flowState') for arrow in window.flow_arrows.values()] == [
+            'done', 'done', 'done', '', '']
         statuses = {**statuses, 'kkp_ews': 'complete'}
         window.set_results(folder, statuses, generation=window.results_generation)
         assert [arrow.property('flowState') for arrow in window.flow_arrows.values()] == [
             'done', 'done', 'done', 'done', '']
-        statuses = {**statuses, 'consolidation': 'proof'}
+        statuses = {**statuses, 'consolidation': 'a' * 64, 'blockers': []}
         window.set_results(folder, statuses, generation=window.results_generation)
-        assert all(arrow.property('flowState') == 'done'
-                   for arrow in window.flow_arrows.values())
+        assert window.tool_buttons['consolidation'].isEnabled()
+        assert [arrow.property('flowState') for arrow in window.flow_arrows.values()] == [
+            'done', 'done', 'done', 'done', '']
         window.invalidate_results()
         assert all(arrow.property('flowState') == ''
                    for arrow in window.flow_arrows.values())
+        window.set_results(folder, statuses, generation=window.results_generation)
+        assert [arrow.property('flowState') for arrow in window.flow_arrows.values()] == [
+            'done', 'done', 'done', 'done', '']
+        window.invalidate_results()
+        window.set_results(folder, {'spt': 'receipt', 'mpn': 'complete',
+                                    'faktur': 'complete', 'kkp_ews': 'missing',
+                                    'consolidation': 'b' * 64, 'blockers': []},
+                           generation=window.results_generation)
+        assert [arrow.property('flowState') for arrow in window.flow_arrows.values()] == [
+            'done', 'done', 'done', '', '']
+    finally:
+        window.close()
+
+
+def test_qt_workspace_flow_arrows_skip_absent_tools(qt):
+    from spt_desktop.qt_workspace import WorkspaceWindow
+
+    def noop():
+        pass
+
+    actions = {key: noop for key in (
+        'cases', 'settings', 'spt', 'mpn', 'faktur', 'kkp',
+        'audit_program', 'upload', 'resume', 'consolidation', 'stop', 'open', 'logs')}
+    window = WorkspaceWindow(actions, noop)
+    try:
+        assert ('faktur', 'kkp_ews') not in window.flow_arrows
+        assert ('kkp_ews', 'consolidation') not in window.flow_arrows
+        assert all(
+            source in window.tool_buttons and (
+                target == 'mapping' or target in window.tool_buttons)
+            for source, target in window.flow_arrows)
+        assert [arrow.text() for arrow in window.flow_arrows.values()] == ['→', '↓', '→']
     finally:
         window.close()
 

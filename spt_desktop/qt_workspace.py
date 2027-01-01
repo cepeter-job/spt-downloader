@@ -12,12 +12,17 @@ from .ui_style import load_workspace_styles
 
 
 DOWNLOADS = (
-    ('spt', 'workspace.tool.spt', 'action.start'),
-    ('mpn', 'tools.mpn.compact', 'tools.mpn'),
-    ('kkp_ews', 'workspace.tool.kkp_ews', 'tools.kkp_ews'),
-    ('faktur', 'workspace.tool.faktur', 'tools.faktur'),
-    ('consolidation', 'workspace.tool.consolidation', 'tools.consolidation'),
+    ('spt', 'workspace.tool.spt', 'action.start', (0, 0)),
+    ('mpn', 'tools.mpn.compact', 'tools.mpn', (0, 2)),
+    ('kkp_ews', 'workspace.tool.kkp_ews', 'tools.kkp_ews', (2, 0)),
+    ('faktur', 'workspace.tool.faktur', 'tools.faktur', (2, 2)),
+    ('consolidation', 'workspace.tool.consolidation', 'tools.consolidation', (4, 0)),
 )
+PLACEHOLDER_CARDS = (
+    ('mapping', 'workspace.tool.mapping_kkp_ews',
+     'workspace.tool.mapping_kkp_ews.coming_soon', (4, 2)),
+)
+FLOW = ('spt', 'mpn', 'faktur', 'kkp_ews', 'consolidation', 'mapping')
 EDITORS = (
     ('kkp', 'tools.kkp'), ('audit_program', 'tools.audit_program'),
     ('resume', 'tools.resume'),
@@ -54,6 +59,111 @@ def _panel(kind):
     frame = QFrame()
     frame.setProperty('panel', kind)
     return frame
+
+
+def _build_download_grid(actions):
+    cards = QGridLayout()
+    cards.setHorizontalSpacing(8)
+    cards.setVerticalSpacing(3)
+    tool_buttons, badges, download_cards, download_content = {}, {}, {}, {}
+    for key, caption, label, position in (
+            row for row in DOWNLOADS if row[0] in actions):
+        card = _panel('download')
+        content = QVBoxLayout(card)
+        content.setContentsMargins(12, 8, 12, 8)
+        content.setSpacing(4)
+        header = QHBoxLayout()
+        heading = QVBoxLayout()
+        heading.setSpacing(2)
+        title = _layout_label(caption, 'heading')
+        font = title.font()
+        font.setPointSizeF(font.pointSizeF() + 2)
+        title.setFont(font)
+        heading.addWidget(title)
+        header.addLayout(heading, 1)
+        badge = plain_label()
+        badge.setProperty('role', 'resultStatus')
+        badge.setMaximumWidth(176)
+        header.addWidget(badge, alignment=Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        content.addLayout(header)
+        details = QWidget()
+        detail_layout = QVBoxLayout(details)
+        detail_layout.setContentsMargins(0, 0, 0, 0)
+        description = _layout_label(f'workspace.tool.{key}.description', 'caption')
+        detail_layout.addWidget(description)
+        detail_layout.addSpacing(8)
+        content.addWidget(details)
+        button = action_button(label, actions[key])
+        button.setProperty('role', 'consolidation' if key == 'consolidation' else 'download')
+        accessible = (copy_text('workspace.tool.consolidation.hint') if key == 'consolidation'
+                      else description.text())
+        button.setAccessibleDescription(accessible)
+        button.setToolTip(accessible)
+        content.addWidget(button, alignment=Qt.AlignmentFlag.AlignLeft)
+        badges[key] = badge
+        download_cards[key] = card
+        tool_buttons[key] = button
+        download_content[key] = (heading, details)
+        cards.addWidget(card, *position)
+    placeholder_cards = {}
+    for key, title_key, caption_key, position in PLACEHOLDER_CARDS:
+        placeholder = _panel('placeholder')
+        placeholder_layout = QVBoxLayout(placeholder)
+        placeholder_layout.setContentsMargins(12, 8, 12, 8)
+        placeholder_layout.setSpacing(4)
+        placeholder_title = _layout_label(title_key, 'heading')
+        font = placeholder_title.font()
+        font.setPointSizeF(font.pointSizeF() + 2)
+        placeholder_title.setFont(font)
+        placeholder_layout.addWidget(placeholder_title)
+        placeholder_layout.addWidget(_layout_label(caption_key, 'caption'))
+        placeholder_layout.addStretch(1)
+        placeholder_cards[key] = placeholder
+        cards.addWidget(placeholder, *position)
+    positions = {key: position for key, _caption, _label, position in DOWNLOADS}
+    positions.update({key: position for key, _title, _caption, position in PLACEHOLDER_CARDS})
+    available = set(tool_buttons) | set(placeholder_cards)
+    flow_arrows = {}
+    for source, target in zip(FLOW[:-1], FLOW[1:], strict=True):
+        if source not in available or target not in available:
+            continue
+        source_row, source_column = positions[source]
+        target_row, target_column = positions[target]
+        if source_row == target_row:
+            symbol = '→' if target_column > source_column else '←'
+            row, column, vertical = source_row, 1, False
+        else:
+            symbol = '↓' if target_row > source_row else '↑'
+            row, column, vertical = min(source_row, target_row) + 1, source_column, True
+        arrow = plain_label(symbol, wrap=False)
+        arrow.setProperty('role', 'flowArrow')
+        arrow.setProperty('flowState', '')
+        arrow.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        if vertical:
+            arrow.setFixedHeight(14)
+        else:
+            arrow.setMinimumWidth(24)
+        flow_arrows[(source, target)] = arrow
+        cards.addWidget(arrow, row, column)
+    return (cards, tool_buttons, badges, download_cards, download_content,
+            placeholder_cards, flow_arrows)
+
+
+def _apply_flow_arrows(arrows, statuses):
+    done = {
+        'spt': statuses.get('spt') in ('receipt', 'complete'),
+        'mpn': statuses.get('mpn') == 'complete',
+        'faktur': statuses.get('faktur') == 'complete',
+        'kkp_ews': statuses.get('kkp_ews') == 'complete',
+        'consolidation': False,
+    }
+    for (source, _target), arrow in arrows.items():
+        state = 'done' if done.get(source, False) else ''
+        if arrow.property('flowState') != state:
+            arrow.setProperty('flowState', state)
+            arrow.style().unpolish(arrow)
+            arrow.style().polish(arrow)
+            arrow.update()
 
 
 class _WorkspaceLayout:
@@ -231,92 +341,10 @@ class _WorkspaceTools:
         layout.setSpacing(9)
         self._tools_layout = layout
         layout.addWidget(_layout_label('workspace.downloads', 'sectionHeading'))
-        cards = QGridLayout()
-        cards.setHorizontalSpacing(8)
-        cards.setVerticalSpacing(3)
-        self._download_cards_layout = cards
-        self.tool_buttons, self.badges, self.download_cards = {}, {}, {}
-        self._download_content = {}
-        card_positions = {
-            'spt': (0, 0), 'mpn': (0, 2),
-            'kkp_ews': (2, 0), 'faktur': (2, 2),
-            'consolidation': (4, 0),
-        }
-        for key, caption, label in (row for row in DOWNLOADS if row[0] in self.actions):
-            card = _panel('download')
-            content = QVBoxLayout(card)
-            content.setContentsMargins(12, 8, 12, 8)
-            content.setSpacing(4)
-            header = QHBoxLayout()
-            heading = QVBoxLayout()
-            heading.setSpacing(2)
-            title = _layout_label(caption, 'heading')
-            font = title.font()
-            font.setPointSizeF(font.pointSizeF() + 2)
-            title.setFont(font)
-            heading.addWidget(title)
-            header.addLayout(heading, 1)
-            badge = plain_label()
-            badge.setProperty('role', 'resultStatus')
-            badge.setMaximumWidth(176)
-            header.addWidget(badge, alignment=Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-            content.addLayout(header)
-            details = QWidget()
-            detail_layout = QVBoxLayout(details)
-            detail_layout.setContentsMargins(0, 0, 0, 0)
-            description = _layout_label(f'workspace.tool.{key}.description', 'caption')
-            detail_layout.addWidget(description)
-            detail_layout.addSpacing(8)
-            content.addWidget(details)
-            button = action_button(label, self.actions[key])
-            button.setProperty('role', 'consolidation' if key == 'consolidation' else 'download')
-            accessible = (copy_text('workspace.tool.consolidation.hint') if key == 'consolidation'
-                          else description.text())
-            button.setAccessibleDescription(accessible)
-            button.setToolTip(accessible)
-            content.addWidget(button, alignment=Qt.AlignmentFlag.AlignLeft)
-            self.badges[key] = badge
-            self.download_cards[key] = card
-            self.tool_buttons[key] = button
-            self._download_content[key] = (heading, details)
-            row, column = card_positions.get(key, (0, 0))
-            cards.addWidget(card, row, column)
-        self.placeholder_cards = {}
-        placeholder = _panel('placeholder')
-        placeholder_layout = QVBoxLayout(placeholder)
-        placeholder_layout.setContentsMargins(12, 8, 12, 8)
-        placeholder_layout.setSpacing(4)
-        placeholder_title = _layout_label('workspace.tool.mapping_kkp_ews', 'heading')
-        font = placeholder_title.font()
-        font.setPointSizeF(font.pointSizeF() + 2)
-        placeholder_title.setFont(font)
-        placeholder_layout.addWidget(placeholder_title)
-        placeholder_layout.addWidget(
-            _layout_label('workspace.tool.mapping_kkp_ews.coming_soon', 'caption'))
-        placeholder_layout.addStretch(1)
-        self.placeholder_cards['mapping'] = placeholder
-        cards.addWidget(placeholder, 4, 2)
-        self.flow_arrows = {}
-        for source, target, symbol, row, column, vertical in (
-                ('spt', 'mpn', '→', 0, 1, False),
-                ('mpn', 'faktur', '↓', 1, 2, True),
-                ('faktur', 'kkp_ews', '←', 2, 1, False),
-                ('kkp_ews', 'consolidation', '↓', 3, 0, True),
-                ('consolidation', 'mapping', '→', 4, 1, False)):
-            if source not in self.tool_buttons:
-                continue
-            if target != 'mapping' and target not in self.tool_buttons:
-                continue
-            arrow = plain_label(symbol, wrap=False)
-            arrow.setProperty('role', 'flowArrow')
-            arrow.setProperty('flowState', '')
-            arrow.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            if vertical:
-                arrow.setFixedHeight(14)
-            else:
-                arrow.setMinimumWidth(24)
-            self.flow_arrows[(source, target)] = arrow
-            cards.addWidget(arrow, row, column)
+        (self._download_cards_layout, self.tool_buttons, self.badges,
+         self.download_cards, self._download_content, self.placeholder_cards,
+         self.flow_arrows) = _build_download_grid(self.actions)
+        cards = self._download_cards_layout
         if self.tool_buttons or self.placeholder_cards:
             cards.setColumnStretch(0, 1)
             cards.setColumnStretch(2, 1)
@@ -562,24 +590,8 @@ class WorkspaceWindow(_WorkspaceLayout, _WorkspaceTools, QMainWindow):
                     widget.style().unpolish(widget)
                     widget.style().polish(widget)
                     widget.updateGeometry()
-        self._update_flow_arrows(statuses)
+        _apply_flow_arrows(self.flow_arrows, statuses)
         self._enable_scope_actions()
-
-    def _update_flow_arrows(self, statuses):
-        done = {
-            'spt': statuses.get('spt') in ('receipt', 'complete'),
-            'mpn': statuses.get('mpn') == 'complete',
-            'faktur': statuses.get('faktur') == 'complete',
-            'kkp_ews': statuses.get('kkp_ews') in ('receipt', 'complete'),
-            'consolidation': self._consolidation_ready,
-        }
-        for (source, _target), arrow in self.flow_arrows.items():
-            state = 'done' if done.get(source, False) else ''
-            if arrow.property('flowState') != state:
-                arrow.setProperty('flowState', state)
-                arrow.style().unpolish(arrow)
-                arrow.style().polish(arrow)
-                arrow.update()
 
     def _result_label(self, key, status):
         if key == 'consolidation':
