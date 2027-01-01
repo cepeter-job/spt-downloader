@@ -590,8 +590,12 @@ def test_native_sbom_records_observed_bytes_and_worker_delivery_scope():
 def test_native_inventory_skips_zero_byte_package_markers(monkeypatch):
     module = delivery_module('ci_sbom')
     assert module._native_item('qt_material/resources/logo/__init__.py', b'') is None
+    assert module._native_item('markupsafe/py.typed', b'') is None
+    assert module._native_item('markupsafe-3.0.4.dist-info/REQUESTED', b'') is None
     with pytest.raises(ValueError, match='qjpeg.dll'):
         module._native_item('PySide6/plugins/imageformats/qjpeg.dll', b'')
+    with pytest.raises(ValueError, match='REQUESTED'):
+        module._native_item('markupsafe/REQUESTED', b'')
 
     class SyntheticPEFile:
         class PEFormatError(Exception):

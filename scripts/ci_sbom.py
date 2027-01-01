@@ -231,13 +231,18 @@ def _native_item(name, content, typecode='b'):
 
     PyInstaller's Windows CArchive marks every extracted data file as a binary
     entry (``os.access(X_OK)`` is always true there), so zero-byte package
-    markers (an empty ``__init__.py`` collected as data) reach this inventory.
-    Only that verified data marker may be empty; every other empty binary entry
-    is refused with its validated archive-relative path and type.
+    markers collected as data reach this inventory: an empty ``__init__.py``,
+    a PEP 561 ``py.typed`` marker, or an installer ``REQUESTED`` marker inside
+    a ``*.dist-info`` directory. Only those verified markers may be empty;
+    every other empty binary entry is refused with its validated
+    archive-relative path and type.
     """
     path = _native_path(name)
     if not content:
-        if PurePosixPath(path).name == '__init__.py':
+        marker = PurePosixPath(path)
+        if (marker.name in ('__init__.py', 'py.typed')
+                or (marker.name == 'REQUESTED'
+                    and marker.parent.name.endswith('.dist-info'))):
             return None
         raise ValueError(
             f'Empty {typecode!r} archive entry is not an empty package marker: {path}')
