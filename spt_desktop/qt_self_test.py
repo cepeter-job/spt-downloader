@@ -29,6 +29,8 @@ def _check_layout(application, window):
     window.resize(960, 640)
     window.show()
     application.processEvents()
+    wide_style = window.centralWidget().styleSheet()
+    require(wide_style.strip(), 'Wide workspace stylesheet loaded')
     cards = window.columns.itemAt(0).widget()
     wide = (window.isVisible() and window.folder_panel.x() > cards.x()
             and set(window.download_cards) == {'spt', 'mpn', 'consolidation', 'faktur', 'kkp_ews'}
@@ -37,6 +39,9 @@ def _check_layout(application, window):
     window.resize(690, 580)
     window.set_job_state(active=True, scoped=False, stopping=False)
     application.processEvents()
+    compact_style = window.centralWidget().styleSheet()
+    require(compact_style.startswith(wide_style) and compact_style[len(wide_style):].strip(),
+            'Compact workspace stylesheet extends wide styles')
     position = window.stop_button.mapTo(window, window.stop_button.rect().topLeft())
     return {
         'layout_b_wide': wide,
@@ -79,8 +84,19 @@ def _check_audit_editor(window):
     window.selection = window.selection.with_cases({'partial': False, 'rows': [
         ['0000000000000000', 'Synthetic WP', '2025', 'SYN-A', 'Create Audit Program'],
     ]}).select('SYN-A', '2025')
+    scope = window.selection.scope
+    window.set_cases(
+        [(scope.case_number, scope.case.name, (scope.year,))],
+        selected_case=scope.case_number,
+        year=scope.year,
+        context={scope.case_number: scope.case},
+    )
     window.set_job_state(active=False, scoped=True, stopping=False)
-    window.editor_buttons['audit_program'].click()
+    audit_button = window.editor_buttons['audit_program']
+    require(audit_button.isEnabled(), 'Audit Program button is enabled for its exact workflow step')
+    require(audit_button.property('auditState') == 'eligible',
+            'Audit Program button uses the eligible green state')
+    audit_button.click()
     dialog = window._tool_dialog
     require(dialog is not None and dialog.isVisible(), 'Audit Program opens with the bundled catalog')
     require(dialog.scope_summary.text() == 'Synthetic WP · 2025', 'Audit Program shows the selected case and year')

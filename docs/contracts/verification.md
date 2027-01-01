@@ -80,6 +80,9 @@ Use existing saved JSON capture for offline export/layout checks when appropriat
 
 ## Quality gates and coverage
 
+Source inventory resolves the selected Git revision as an operand after
+`--end-of-options` and reads only the resulting commit.
+
 The fork's Windows integration partitions install the locked Qt wheels and
 require Qt widget tests to execute. The dependency audit includes those
 wheels. The separate Layout B preview workflow does not supply coverage

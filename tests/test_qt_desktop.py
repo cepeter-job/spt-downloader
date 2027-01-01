@@ -269,6 +269,387 @@ def test_workspace_scope_summary_and_change_controls(qt):
         window.close()
 
 
+@pytest.mark.parametrize('step', [
+    'Other Step',
+    'Create Audit Program ',
+    'create audit program',
+])
+def test_audit_program_button_stays_red_for_non_exact_workflow_step(qt, step):
+    from spt_desktop.qt_workspace import WorkspaceWindow
+    from spt_desktop.ui_copy import copy_text
+    from spt_desktop.workspace_scope import WorkspaceCase
+
+    opens = []
+    window = WorkspaceWindow(
+        {'cases': lambda: None, 'audit_program': lambda: opens.append(True)},
+        lambda *_: None,
+    )
+    button = window.editor_buttons['audit_program']
+    try:
+        assert not button.isEnabled()
+        assert button.property('auditState') == 'blocked'
+        assert button.toolTip() == copy_text('audit_program.error.workspace_scope')
+        button.click()
+        assert opens == []
+
+        window.set_cases(
+            [('SYN-A', 'Synthetic WP', ('2025',))],
+            selected_case='SYN-A',
+            year='2025',
+            context={'SYN-A': WorkspaceCase(
+                '0000000000000000', 'Synthetic WP', 'SYN-A', step)},
+        )
+
+        assert not button.isEnabled()
+        assert button.property('auditState') == 'blocked'
+        button.click()
+        assert opens == []
+    finally:
+        window.close()
+
+
+def test_audit_program_button_turns_green_for_exact_workflow_step(qt):
+    from spt_desktop.qt_workspace import WorkspaceWindow
+    from spt_desktop.ui_copy import copy_text
+    from spt_desktop.workspace_scope import WorkspaceCase
+
+    opens = []
+    window = WorkspaceWindow(
+        {'cases': lambda: None, 'audit_program': lambda: opens.append(True)},
+        lambda *_: None,
+    )
+    button = window.editor_buttons['audit_program']
+    try:
+        window.set_cases([
+            ('SYN-OTHER', 'Other WP', ('2025',)),
+            ('SYN-AUDIT', 'Audit WP', ('2025',)),
+        ], selected_case='SYN-OTHER', year='2025', context={
+            'SYN-OTHER': WorkspaceCase(
+                '0000000000000001', 'Other WP', 'SYN-OTHER', 'Other Step'),
+            'SYN-AUDIT': WorkspaceCase(
+                '0000000000000002', 'Audit WP', 'SYN-AUDIT', 'Create Audit Program'),
+        })
+        assert not button.isEnabled()
+        assert button.property('auditState') == 'blocked'
+
+        window.case_picker.setCurrentIndex(1)
+        assert button.isEnabled()
+        assert button.property('auditState') == 'eligible'
+        assert button.toolTip() == copy_text('tools.audit_program.help')
+        button.click()
+        assert opens == [True]
+
+        window.set_job_state(active=True, scoped=True, stopping=False)
+        assert not button.isEnabled()
+        assert button.property('auditState') == 'eligible'
+
+        window.set_job_state(active=False, scoped=True, stopping=False)
+        assert button.isEnabled()
+
+        window.case_picker.setCurrentIndex(0)
+        assert not button.isEnabled()
+        assert button.property('auditState') == 'blocked'
+    finally:
+        window.close()
+
+
+def test_resume_button_is_red_until_verified_checkpoint_exists(qt):
+    from spt_desktop.qt_workspace import WorkspaceWindow
+    from spt_desktop.ui_copy import copy_text
+
+    opens = []
+    window = WorkspaceWindow(
+        {'cases': lambda: None, 'resume': lambda: opens.append(True)},
+        lambda *_: None,
+    )
+    button = window.editor_buttons['resume']
+    try:
+        assert not button.isEnabled()
+        assert button.property('resumeState') == 'blocked'
+        assert button.toolTip() == copy_text('tools.resume.empty')
+        button.click()
+        assert opens == []
+
+        window.set_resume_available(True)
+        assert button.isEnabled()
+        assert button.property('resumeState') == 'eligible'
+        assert button.toolTip() == copy_text('tools.resume.choose')
+        button.click()
+        assert opens == [True]
+
+        window.set_job_state(active=True, scoped=True, stopping=False)
+        assert not button.isEnabled()
+        assert button.property('resumeState') == 'eligible'
+
+        window.set_job_state(active=False, scoped=True, stopping=False)
+        assert button.isEnabled()
+
+        window.set_resume_available(False)
+        assert not button.isEnabled()
+        assert button.property('resumeState') == 'blocked'
+    finally:
+        window.close()
+
+
+@pytest.mark.parametrize('jobs,expected', [
+    ([], 'blocked'),
+    ([{'job_id': 'a' * 32}], 'eligible'),
+])
+def test_qt_resume_button_availability_comes_from_resume_scanner(
+        qt, tmp_path, monkeypatch, jobs, expected):
+    from spt_desktop import qt_app
+
+    def scan(_workspace, *, check_cancel):
+        check_cancel()
+        return jobs
+
+    monkeypatch.setattr(qt_app, 'resumable_jobs', scan)
+
+    class Controller:
+        active = False
+        job_id = None
+        operation = 'export'
+
+        def __init__(self, _workspace, _callback):
+            pass
+
+        def close(self):
+            pass
+
+    window = qt_app.QtWorkspaceApp(
+        tmp_path, controller_factory=Controller, automatic_updates=False)
+    window._timer.stop()
+    button = window.editor_buttons['resume']
+    try:
+        assert not button.isEnabled()
+        assert button.property('resumeState') == 'blocked'
+        assert window._resume_status_scan is not None
+        window._resume_status_scan[1].result(timeout=5)
+        window._poll_resume_status()
+        assert button.property('resumeState') == expected
+        assert button.isEnabled() is (expected == 'eligible')
+    finally:
+        window.close()
+
+
+def test_partial_resume_availability_survives_cancelled_prompt_scan(
+        qt, tmp_path, monkeypatch):
+    import threading
+
+    from spt_desktop import qt_app
+
+    identity = {
+        'folder': [1, 2], 'npwp': '0000000000000001', 'year': 2025,
+        'year_basis': 'period', 'inventory_sha256': 'a' * 64,
+        'selection_sha256': 'b' * 64, 'selected_ids_sha256': 'c' * 64,
+        'detail_source': 'json-first',
+    }
+    candidate = {
+        'job_id': 'synthetic-export', 'npwp': identity['npwp'], 'year': '2025',
+        'selected_count': 2, 'source_identity': identity,
+    }
+    gates = [threading.Event(), threading.Event()]
+    answers = [[], [candidate]]
+    calls = {'index': 0}
+
+    def scan(_workspace, *, check_cancel):
+        index = calls['index']
+        calls['index'] += 1
+        gates[index].wait(5)
+        check_cancel()
+        return answers[index]
+
+    monkeypatch.setattr(qt_app, 'resumable_jobs', scan)
+
+    class Controller:
+        operation = 'export'
+        active = False
+        job_id = None
+
+        def __init__(self, _workspace, callback):
+            self.callback = callback
+            self.starts = []
+            self.case_refreshes = 0
+
+        def start_my_cases(self, *_args, **_kwargs):
+            self.case_refreshes += 1
+            self.active = True
+            self.job_id = 'synthetic-cases'
+            return self.job_id
+
+        def start_resume(self, source_job, _browser, _headless, *, account, source_identity):
+            self.starts.append((source_job, account, source_identity))
+            self.active = True
+            self.job_id = 'synthetic-resume'
+            return self.job_id
+
+        def close(self):
+            self.active = False
+
+    window = qt_app.QtWorkspaceApp(
+        tmp_path, controller_factory=Controller, automatic_updates=False)
+    window._timer.stop()
+    controller = window.controller
+    button = window.editor_buttons['resume']
+    try:
+        gates[0].set()
+        window._resume_status_scan[1].result(timeout=5)
+        window._poll_resume_status()
+        assert not button.isEnabled()
+        assert button.property('resumeState') == 'blocked'
+
+        controller.active = True
+        controller.job_id = 'synthetic-export'
+        window._begin_job(controller.job_id, 'main.status.menyiapkan.aplikasi.untuk.mengunduh.spt',
+                          identity['npwp'], '2025')
+        controller.callback({'type': 'resume_attest', 'job_id': controller.job_id,
+                             'stage': 'selection', 'percent': 30,
+                             'resume_identity': identity})
+        terminal = {'type': 'terminal', 'job_id': controller.job_id,
+                    'status': 'PARTIAL', 'percent': 90}
+        controller.active = False
+        controller.callback(terminal)
+        assert window._resume_status_scan is not None
+
+        window.refresh_cases()
+        assert controller.case_refreshes == 1
+        controller.active = False
+        window._finish_cases({'partial': False, 'rows': [
+            ['0000000000000001', 'Refreshed WP', '2025', 'SYN-C', 'Audit'],
+        ]}, 'complete')
+
+        gates[1].set()
+        window._resume_status_scan[1].result(timeout=5)
+        window._poll_resume_status()
+
+        assert button.isEnabled()
+        assert button.property('resumeState') == 'eligible'
+        assert window._tool_dialog is None
+        assert controller.starts == []
+    finally:
+        gates[0].set()
+        gates[1].set()
+        controller.active = False
+        window.close()
+
+
+def test_failed_resume_picker_scan_blocks_until_successful_refresh(
+        qt, tmp_path, monkeypatch):
+    from spt_desktop import qt_app
+    from spt_desktop.ui_copy import copy_text
+
+    candidate = {'job_id': 'synthetic-resume', 'npwp': '0000000000000001',
+                 'year': '2025', 'selected_count': 1,
+                 'source_identity': {'npwp': '0000000000000001', 'year': 2025}}
+    answers = [[candidate], OSError('scan failed'), [candidate]]
+
+    def scan(*_args, **_kwargs):
+        result = answers.pop(0)
+        if isinstance(result, Exception):
+            raise result
+        return result
+
+    monkeypatch.setattr(qt_app, 'resumable_jobs', scan)
+
+    class Controller:
+        active = False
+        job_id = None
+        operation = 'export'
+
+        def __init__(self, _workspace, _callback):
+            pass
+
+        def close(self):
+            pass
+
+    window = qt_app.QtWorkspaceApp(
+        tmp_path, controller_factory=Controller, automatic_updates=False)
+    window._timer.stop()
+    button = window.editor_buttons['resume']
+    try:
+        window._resume_status_scan[1].result(timeout=5)
+        window._poll_resume_status()
+        assert button.isEnabled()
+
+        button.click()
+        dialog = window._tool_dialog
+        picker_future = window._resume_scan[2]
+        with pytest.raises(OSError):
+            picker_future.result(timeout=5)
+        window._poll_resume()
+
+        assert not button.isEnabled()
+        assert button.property('resumeState') == 'blocked'
+        assert dialog.help_label.text() == copy_text('resume.error')
+
+        dialog.reject()
+        window._resume_status_scan[1].result(timeout=5)
+        window._poll_resume_status()
+        assert button.isEnabled()
+        assert button.property('resumeState') == 'eligible'
+    finally:
+        window.close()
+
+
+def test_export_complete_refreshes_resume_availability_to_blocked(
+        qt, tmp_path, monkeypatch):
+    from spt_desktop import qt_app
+
+    candidate = {
+        'job_id': 'synthetic-export', 'npwp': '0000000000000001',
+        'year': '2025', 'selected_count': 1,
+        'source_identity': {'npwp': '0000000000000001', 'year': 2025},
+    }
+    answers = [[candidate], []]
+
+    def scan(*_args, **_kwargs):
+        return answers.pop(0)
+
+    monkeypatch.setattr(qt_app, 'resumable_jobs', scan)
+
+    class Controller:
+        active = False
+        job_id = None
+        operation = 'export'
+
+        def __init__(self, _workspace, callback):
+            self.callback = callback
+
+        def close(self):
+            pass
+
+    window = qt_app.QtWorkspaceApp(
+        tmp_path, controller_factory=Controller, automatic_updates=False)
+    window._timer.stop()
+    controller = window.controller
+    button = window.editor_buttons['resume']
+    try:
+        window._resume_status_scan[1].result(timeout=5)
+        window._poll_resume_status()
+        assert button.isEnabled()
+        assert button.property('resumeState') == 'eligible'
+
+        controller.job_id = 'synthetic-export'
+        controller.active = True
+        window._begin_job(controller.job_id, 'main.status.menyiapkan.aplikasi.untuk.mengunduh.spt',
+                          candidate['npwp'], candidate['year'])
+        controller.active = False
+        controller.callback({'type': 'terminal', 'job_id': controller.job_id,
+                             'status': 'COMPLETE', 'percent': 100,
+                             'output': str(tmp_path / candidate['npwp'] / '2025')})
+
+        assert window.state.terminal_status == 'COMPLETE'
+        assert window._resume_status_scan is not None
+        window._resume_status_scan[1].result(timeout=5)
+        window._poll_resume_status()
+
+        assert not button.isEnabled()
+        assert button.property('resumeState') == 'blocked'
+        assert window._tool_dialog is None
+    finally:
+        window.close()
+
+
 @pytest.mark.parametrize('copy', [False, True], ids=['open-folder', 'copy-path'])
 def test_use_folder_blocks_shell_and_clipboard_when_faktur_evidence_changes(
         qt, tmp_path, monkeypatch, copy):
@@ -817,6 +1198,9 @@ def test_layout_b_reflows_and_keeps_stop_visible(qt):
     from spt_desktop.qt_workspace import WorkspaceWindow
     from spt_desktop.workspace_scope import WorkspaceCase
 
+    ui = Path(__file__).resolve().parents[1] / 'resources' / 'ui'
+    wide_style = (ui / 'workspace.qss').read_text(encoding='utf-8')
+    compact_style = (ui / 'workspace-compact.qss').read_text(encoding='utf-8')
     stopped = []
 
     def noop():
@@ -844,6 +1228,7 @@ def test_layout_b_reflows_and_keeps_stop_visible(qt):
         cards = window.columns.itemAt(0).widget()
         assert window.folder_panel.x() > cards.x(), (
             window.size(), window.screen().availableGeometry(), window.devicePixelRatioF())
+        assert window.centralWidget().styleSheet() == wide_style
         assert window.badges['spt'].property('resultStatus') == 'receipt'
         assert window.badges['mpn'].property('resultStatus') == 'partial'
         assert window.tool_buttons['spt'].property('role') == 'download'
@@ -871,6 +1256,7 @@ def test_layout_b_reflows_and_keeps_stop_visible(qt):
         window.set_job_state(active=True, scoped=True, stopping=False)
         qt.processEvents()
         assert window.folder_panel.y() > cards.y()
+        assert window.centralWidget().styleSheet() == wide_style + compact_style
         assert window.scroll.widget().width() <= window.scroll.viewport().width()
         assert window.stop_button.isVisible()
         assert window.stop_button.isEnabled()
@@ -882,6 +1268,9 @@ def test_layout_b_reflows_and_keeps_stop_visible(qt):
         if artifact:
             compact = path.with_stem(path.stem + '-compact')
             assert window.grab().save(str(compact), 'PNG')
+        window.resize(960, 700)
+        qt.processEvents()
+        assert window.centralWidget().styleSheet() == wide_style
     finally:
         window.close()
 
@@ -1390,6 +1779,8 @@ def test_qt_manual_resume_uses_the_selected_checkpoint(qt, tmp_path, monkeypatch
     window = qt_app.QtWorkspaceApp(tmp_path, controller_factory=Controller, automatic_updates=False)
     window._timer.stop()
     try:
+        window._resume_status_scan[1].result(timeout=5)
+        window._poll_resume_status()
         window._finish_cases({'partial': False, 'rows': [
             [npwp, 'First case', '2024', 'SYN-A', 'Audit'],
             [resumed_npwp, 'Second case', '2025', 'SYN-B', 'Audit'],
@@ -1554,9 +1945,9 @@ def test_partial_resume_requires_matching_origin_and_explicit_confirmation(qt, t
         terminal = {'type': 'terminal', 'job_id': controller.job_id, 'status': status, 'percent': 90}
         controller.active = False
         controller.callback(terminal)
-        if window._resume_scan is not None:
-            window._resume_scan[2].result(timeout=5)
-            window._poll_resume()
+        if window._resume_status_scan is not None:
+            window._resume_status_scan[1].result(timeout=5)
+            window._poll_resume_status()
         return terminal
 
     try:
@@ -2008,9 +2399,12 @@ def test_qt_audit_requires_an_eligible_workspace_scope(qt_audit):
     window._finish_cases({'partial': False, 'rows': [
         ['0000000000000000', 'Synthetic WP', '2025', 'SYN-B', 'Another step'],
     ]}, 'complete')
+    audit_button = window.editor_buttons['audit_program']
     for index in (-1, 0):
         window.case_picker.setCurrentIndex(index)
-        window.editor_buttons['audit_program'].click()
+        assert not audit_button.isEnabled()
+        assert audit_button.property('auditState') == 'blocked'
+        window._show_audit_program()
         assert window._tool_dialog is None
         assert window.status.text() == copy_text('audit_program.error.workspace_scope')
     assert controller.case_reads == []

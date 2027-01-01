@@ -49,7 +49,9 @@ Running jobs should be completed or stopped normally before replacing the execut
 All direct versions are pinned and transitive locks use SHA-256 hashes. Universal
 resolution and wheel requirements are not relaxed just because of a new Python. When
 upgrading a package, update all four locks with [scripts/update_locks.py](../scripts/update_locks.py)
-and review the changes separately. Use `uv==0.14.0`. The lock regeneration module
+and review the changes separately. Put `uv==0.14.0` on `PATH` using an absolute
+directory. The updater checks its version and no longer accepts `--uv`.
+The lock regeneration module
 imports the product runtime; the following example is a runner reference under the
 [AGENTS execution limits](../AGENTS.md#verification), not a local command for
 that restricted work:

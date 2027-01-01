@@ -135,6 +135,16 @@ picker identity for a resumed job. It is never automatic, never repeats
 for the same job id, and never appears for `CANCELLED`, `BLOCKED` or `ERROR`
 terminals. Drifted identity suppresses the prompt; explicit picker selection
 remains available. Stop remains honored and no silent auto-retry exists.
+The main-window **Lanjutkan unduhan** button reflects this same scanner: it is
+green and enabled only after a background `resumable_jobs` scan returns at least
+one verified checkpoint. Before the first scan completes, after an empty or
+failed scan, or after deletion removes the last candidate, it is red and
+disabled. The availability scan is independent of the post-PARTIAL prompt scan;
+canceling or replacing that prompt does not discard a verified checkpoint
+state. A failed manual picker scan clears the green state until a fresh scan
+succeeds. An active worker keeps the green eligible state but disables the
+button under the global job lock. The button never treats an arbitrary JSON
+file as resumable.
 
 Qt identifies the resumed taxpayer and year beside progress and terminal
 status without changing the selected case. Folder actions for a resumed
@@ -214,7 +224,9 @@ selected. Account changes
 clear the selection. Active jobs lock it until the owned worker has exited.
 **Muat ulang** starts a read-only refresh and respects Stop. A verified partial
 list remains selectable. Qt reports its partial status and verified case count
-in the job dock.
+in the job dock. A partial read records one `my_cases.list_partial` warning with
+the fixed stop reason and counts only; it never records NPWP, taxpayer names,
+case numbers, or row values.
 If the owned browser observes HTTP 500 on the main-frame GET to Coretax's
 sign-in authorization endpoint, the worker stops waiting for login and returns
 `BLOCKED` before reading the case grid. The workspace shows the HTTP 500 and
@@ -232,9 +244,16 @@ windows stack the folder panel below the actions. The body can scroll on smaller
 work areas or after resizing; the progress and Stop dock stays visible.
 **Upload KKP EWS** has a separate preparation panel that explains the send and
 confirmation steps.
-Source and frozen GUI self-tests check wide and narrow placement, the visible
-Stop control during a synthetic job, and opening Audit Program with its bundled
-catalog and selected case-year without starting a worker.
+Source and frozen GUI self-tests check wide and narrow placement and stylesheet
+loading, the visible Stop control during a synthetic job, and opening Audit
+Program with its bundled catalog and selected case-year without starting a worker.
+
+Edit the Qt workspace appearance in [`workspace.qss`](../../resources/ui/workspace.qss)
+and its [`workspace-compact.qss`](../../resources/ui/workspace-compact.qss) overrides.
+Restart a source run to pick up edits. Windows packaging embeds both stylesheets
+as Python constants, so the EXE needs a rebuild to pick up edits. The Qt view
+still owns widget placement, reflow thresholds, and font adjustments relative
+to the system font.
 
 The fork's Qt workspace uses the ZIP's Layout B as its visual reference. Once
 the operator selects a case-year entry, **Detail Kasus** shows the selected
@@ -451,7 +470,12 @@ per page with a read deadline and honors Stop during the read. It rejects
 access refusals, invalid UTF-8, ambiguous JSON, identity mismatches, and
 document-ownership changes. The exact `CaseStatus` filter value is
 `In Progress`. List pagination uses the returned total and the portal's
-Next control; an off-filter, oversized, duplicate, or invalid-identifier
+Next control, plus one same-filter continuation read at the offset after the
+last row of a short filtered page when the reported total is still higher. An
+empty continuation with the same total reconciles the scan as COMPLETE: the
+portal total can include rows excluded by the exact `CaseStatus` filter. A
+non-empty continuation, changed total, malformed page, or transport failure
+keeps the verified rows PARTIAL. An off-filter, oversized, duplicate, or invalid-identifier
 page is not enriched. The five core values cross the job-bound
 private channel, in panel order: `MainTaxpayerTIN`, `MainTaxpayerName`,
 derived tax year, `CaseNumber`, and `WorkflowStep`. Preserve the four list
@@ -479,7 +503,16 @@ challenges when required.
 list scope and admission rules. Audit Program accepts only rows whose
 `WorkflowStep` is exactly `Create Audit Program`. KKP uses the full admitted
 scope. The worker counts all admitted rows against the source total before
-reporting COMPLETE and enriches only eligible rows with tax years.
+reporting COMPLETE, except when a short page's same-filter continuation is
+verified empty with the same total, and enriches only eligible rows with tax
+years.
+The main-window **Audit Program Generator** button applies that same exact-step
+gate before the dialog opens. It is green and enabled only when the selected
+scope has `WorkflowStep` exactly `Create Audit Program`; no selection, another
+step, surrounding whitespace or different casing shows the red disabled state.
+An active worker keeps the green eligible state but disables the button under
+the global job lock. The dialog's scope guard remains authoritative for
+programmatic activation.
 
 Picker results use the same job-bound private result channel. They carry the
 three displayed fields (WP name, tax year, case number) and the exact generator

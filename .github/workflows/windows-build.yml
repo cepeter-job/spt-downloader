@@ -67,7 +67,8 @@ jobs:
         run: |
           set -euo pipefail
           archive="$RUNNER_TEMP/actionlint_1.7.12_linux_amd64.tar.gz"
-          curl --fail --location --silent --show-error --retry 3 --max-time 60 \
+          curl --fail --location --proto =https --proto-redir =https \
+            --silent --show-error --retry 3 --max-time 60 \
             --output "$archive" \
             https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz
           echo "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8  $archive" | sha256sum --check --status

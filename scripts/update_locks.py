@@ -1,5 +1,6 @@
 """Regenerasi lock universal dengan uv yang dipin, tanpa mengganti berkas saat --check."""
 import argparse
+import os
 from pathlib import Path
 import re
 import shutil
@@ -18,9 +19,21 @@ LOCK_INPUTS = (
 )
 
 
-def update_locks(root, uv, *, check=False, upgrade=False, offline=False):
+def _installed_uv():
+    name = 'uv.exe' if os.name == 'nt' else 'uv'
+    for directory in os.get_exec_path():
+        path = Path(directory)
+        if path.is_absolute():
+            candidate = path / name
+            if candidate.is_file() and os.access(candidate, os.X_OK):
+                return str(candidate)
+    raise RuntimeError('The pinned uv executable was not found in an absolute PATH directory.')
+
+
+def update_locks(root, *, check=False, upgrade=False, offline=False):
     root = Path(root).resolve()
-    version = subprocess.run([str(uv), '--version'], check=True, capture_output=True, text=True)
+    uv = _installed_uv()
+    version = subprocess.run([uv, '--version'], check=True, capture_output=True, text=True)
     if not re.match(r'uv\s+' + re.escape(UV_VERSION) + r'(?:\s|$)', version.stdout):
         raise RuntimeError(f'Regenerasi lock membutuhkan uv {UV_VERSION}.')
     changed = []
@@ -32,7 +45,7 @@ def update_locks(root, uv, *, check=False, upgrade=False, offline=False):
                 shutil.copy2(existing, temporary / f'{name}.txt')
         for name, source, constraint in LOCK_INPUTS:
             output = temporary / f'{name}.txt'
-            command = [str(uv), 'pip', 'compile', source, '--python-version', python_version(),
+            command = [uv, 'pip', 'compile', source, '--python-version', python_version(),
                        '--universal', '--generate-hashes', '--only-binary', ':all:',
                        '--no-annotate', '--custom-compile-command', 'python -m scripts.update_locks',
                        '--output-file', str(output), '--quiet']
@@ -60,9 +73,8 @@ def main(argv=None):
     mode.add_argument('--check', action='store_true', help='Gagal jika isi lock perlu diperbarui.')
     mode.add_argument('--upgrade', action='store_true', help='Perbarui versi transitif yang diizinkan pin utama.')
     parser.add_argument('--offline', action='store_true', help='Gunakan metadata yang sudah ada di cache uv.')
-    parser.add_argument('--uv', default='uv', help='Lokasi executable uv yang dipin.')
     args = parser.parse_args(argv)
-    changed = update_locks(Path(__file__).resolve().parents[1], args.uv,
+    changed = update_locks(Path(__file__).resolve().parents[1],
                            check=args.check, upgrade=args.upgrade, offline=args.offline)
     if args.check and changed:
         print('Lock belum sesuai sumber: ' + ', '.join(changed))

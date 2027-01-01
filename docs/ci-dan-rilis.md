@@ -138,6 +138,9 @@ changes.
 | `validate` | **Windows tests and dependency audit** check for the results of all required jobs. | Still appears even when the safe documentation path is selected. |
 | `cleanup` | Branch cleanup after the combined `main` check succeeds. | Separate job with deletion permission and SHA checks. |
 
+The `route` job downloads actionlint over HTTPS, including every redirect,
+and checks the pinned SHA-256 before extraction.
+
 CPython 3.14.8 is now the only production profile; there are no candidate builds or 3.11 matrix jobs. Worker/GUI/packaging failures on 3.14 still block merging. Migration/rollback procedures are described in the [Python policy](python-314.md).
 
 The [scripts/ci_tests.py](../scripts/ci_tests.py) selector chooses the portable subset for early feedback and Linux compatibility. Windows workloads run the **entire suite**, including portable tests that have Windows behavior branches. This repetition is intentional so behavior such as junctions is not lost from coverage. Collection manifests must prove the portable subset is correct, the Windows inventory is complete, and the Python version/commit match. Every selected test must have exactly one `passed` status for setup, call, and teardown. Skips, xfail/xpass, missing phases, duplicate reports, or outcomes for unselected nodes are rejected before packaging even if the pytest exit code is zero. Inventory stores only statuses; skip reasons and failure messages are not copied. New tests are always reached by the Windows suite, then may be added to the portable subset after review.

@@ -6,7 +6,9 @@ from PySide6.QtWidgets import (
     QMainWindow, QProgressBar, QPushButton, QScrollArea, QVBoxLayout, QWidget,
 )
 
+from .interaction import AUDIT_PROGRAM_CASE_STEP
 from .ui_copy import copy_text, format_text
+from .ui_style import load_workspace_styles
 
 
 DOWNLOADS = (
@@ -24,83 +26,7 @@ _STATUSES = frozenset({'missing', 'unverified', 'receipt', 'partial', 'complete'
 _WIDE_WIDTH = 800
 _WIDE_HEIGHT = 640
 _NORMAL_WIDTH = 960
-_LAYOUT_STYLE = """
-QWidget#workspaceShell, QWidget#workspaceBody, QScrollArea#workspaceScroll {
-    background: #f4f6f9;
-}
-QWidget#workspaceShell QLabel { color: #132238; }
-QWidget#workspaceShell QLabel[role="caption"] { color: #48627e; }
-QWidget#workspaceShell QLabel[role="heading"] { font-weight: bold; }
-QWidget#workspaceShell QLabel[role="sectionHeading"] { font-size: 14px; font-weight: bold; }
-QFrame[panel="scope"], QFrame[panel="download"], QFrame[panel="output"],
-QFrame[panel="dock"] {
-    background: #ffffff; border: 1px solid #d1dae7; border-radius: 8px;
-}
-QFrame[panel="download"][resultStatus="receipt"],
-QFrame[panel="download"][resultStatus="complete"] { border-color: #83cbae; }
-QFrame[panel="download"][resultStatus="partial"] { border-color: #d4a34a; }
-QFrame[panel="upload"] {
-    background: #fff7e5; border: 1px solid #d4a34a; border-radius: 8px;
-}
-QFrame[panel="upload"] QLabel { color: #693e00; }
-QWidget#workspaceShell QPushButton, QWidget#workspaceShell QComboBox {
-    background: #ffffff; color: #132238; border: 1px solid #8699af;
-    border-radius: 4px; padding: 5px 9px;
-}
-QWidget#workspaceShell QPushButton:hover { background: #e9f1fa; }
-QWidget#workspaceShell QPushButton:pressed { background: #d6e5f6; }
-QWidget#workspaceShell QPushButton[role="download"] {
-    background: #0b66b4; color: #ffffff; border-color: #0b66b4; font-weight: bold;
-}
-QWidget#workspaceShell QPushButton[role="download"]:hover { background: #085391; }
-QWidget#workspaceShell QPushButton[role="download"]:pressed { background: #063e6e; }
-QWidget#workspaceShell QPushButton[role="consolidation"] {
-    background: #166044; color: #ffffff; border-color: #166044; font-weight: bold;
-}
-QWidget#workspaceShell QPushButton[role="consolidation"]:hover { background: #114c36; }
-QWidget#workspaceShell QPushButton[role="consolidation"]:pressed { background: #0e3b2a; }
-QWidget#workspaceShell QPushButton[role="generator"] {
-    text-align: left; font-weight: bold; border-radius: 8px;
-    min-height: 20px; padding: 7px 10px;
-}
-QWidget#workspaceShell QPushButton:focus, QWidget#workspaceShell QComboBox:focus {
-    border: 2px solid #043f78; padding: 4px 8px;
-}
-QWidget#workspaceShell QPushButton[role="generator"]:focus { padding: 9px 11px; }
-QWidget#workspaceShell QPushButton:disabled, QWidget#workspaceShell QComboBox:disabled {
-    background: #edf0f4; color: #536173; border-color: #c5ced9;
-}
-QWidget#workspaceShell QPushButton[role="consolidation"]:disabled {
-    background: #fbe9e8; color: #8b272c; border-color: #b25a61;
-}
-QWidget#workspaceShell QLabel[role="resultStatus"] {
-    background: #eef2f7; color: #273b53; border: 1px solid #d1dae7;
-    border-radius: 9px; font-weight: bold; padding: 3px 7px;
-}
-QWidget#workspaceShell QLabel[resultStatus="receipt"],
-QWidget#workspaceShell QLabel[resultStatus="complete"] {
-    background: #e7faf0; color: #14563a; border-color: #83cbae;
-}
-QWidget#workspaceShell QLabel[resultStatus="partial"] {
-    background: #fff2d8; color: #693e00; border-color: #d4a34a;
-}
-QWidget#workspaceShell QLineEdit {
-    background: #ffffff; color: #132238; border: 1px solid #8699af;
-    border-radius: 4px; padding: 4px;
-}
-QWidget#workspaceShell QListWidget {
-    background: #ffffff; color: #132238; border: 0;
-    selection-background-color: #d6e5f6; selection-color: #132238;
-}
-QWidget#workspaceShell QListWidget:focus { border: 2px solid #043f78; }
-QWidget#workspaceShell QListWidget::item { padding: 4px 0; }
-"""
-_COMPACT_STYLE = """
-QWidget#workspaceShell QPushButton { padding: 3px 8px; }
-QWidget#workspaceShell QPushButton:focus { padding: 2px 7px; }
-QWidget#workspaceShell QPushButton[role="generator"] { min-height: 0; padding: 4px 8px; }
-QWidget#workspaceShell QPushButton[role="generator"]:focus { padding: 3px 7px; }
-"""
+_LAYOUT_STYLE, _COMPACT_STYLE = load_workspace_styles()
 
 
 def plain_label(text='', *, wrap=True):
@@ -369,6 +295,50 @@ class _WorkspaceTools:
         layout.addStretch()
         self.columns.addWidget(tools, 2)
 
+    def _audit_program_eligible(self):
+        data = self.case_picker.currentData()
+        if not self._scoped or data is None:
+            return False
+        case = self._case_context.get(data[0])
+        return case is not None and case.workflow_step == AUDIT_PROGRAM_CASE_STEP
+
+    def _update_audit_program_action(self):
+        button = self.editor_buttons.get('audit_program')
+        if button is None:
+            return
+        eligible = self._audit_program_eligible()
+        button.setEnabled(eligible and not self._active)
+        state = 'eligible' if eligible else 'blocked'
+        if button.property('auditState') != state:
+            button.setProperty('auditState', state)
+            style = button.style()
+            style.unpolish(button)
+            style.polish(button)
+        hint = copy_text('tools.audit_program.help' if eligible
+                         else 'audit_program.error.workspace_scope')
+        button.setToolTip(hint)
+        button.setAccessibleDescription(hint)
+
+    def _update_resume_action(self):
+        button = self.editor_buttons.get('resume')
+        if button is None:
+            return
+        available = self._resume_available
+        button.setEnabled(available and not self._active)
+        state = 'eligible' if available else 'blocked'
+        if button.property('resumeState') != state:
+            button.setProperty('resumeState', state)
+            style = button.style()
+            style.unpolish(button)
+            style.polish(button)
+        hint = copy_text('tools.resume.choose' if available else 'tools.resume.empty')
+        button.setToolTip(hint)
+        button.setAccessibleDescription(hint)
+
+    def set_resume_available(self, available):
+        self._resume_available = bool(available)
+        self._update_resume_action()
+
     def _build_outputs(self):
         self.folder_panel = _panel('output')
         layout = QVBoxLayout(self.folder_panel)
@@ -449,6 +419,7 @@ class WorkspaceWindow(_WorkspaceLayout, _WorkspaceTools, QMainWindow):
         self._scoped = False
         self._folder = None
         self._consolidation_ready = False
+        self._resume_available = False
         self._case_context = {}
         self._compact_layout = False
         self._case_rows = []
@@ -599,6 +570,7 @@ class WorkspaceWindow(_WorkspaceLayout, _WorkspaceTools, QMainWindow):
         self.case_progress.setVisible(bool(progress))
         self.case_due.setText(due)
         self.case_due.setVisible(bool(due))
+        self._update_audit_program_action()
 
     def set_job_state(self, *, active, scoped, stopping):
         self._active = active
@@ -619,7 +591,10 @@ class WorkspaceWindow(_WorkspaceLayout, _WorkspaceTools, QMainWindow):
         self.settings_button.setEnabled('settings' in self.actions and not active)
         self.refresh_button.setEnabled('cases' in self.actions and not active)
         for key, button in self.editor_buttons.items():
-            button.setEnabled(not active and (key != 'upload' or scoped))
+            if key not in ('audit_program', 'resume'):
+                button.setEnabled(not active and (key != 'upload' or scoped))
+        self._update_audit_program_action()
+        self._update_resume_action()
         for key, button in self.tool_buttons.items():
             if key != 'consolidation':
                 button.setEnabled(scoped and not active)

@@ -341,7 +341,7 @@ class _AccountingObserverAction:
                 and action['attempt'] is attempt and action['request'] is request
                 and posted['First'] == 0 and posted['Rows'] == total
                 and posted['Rows'] in MPN_LIST_PAGE_SIZES
-                and 0 <= len(rows) < total and 'Index' in payload and payload['Index'] is None
+                and len(rows) < total and 'Index' in payload and payload['Index'] is None
                 and mpn_preparation_date_query(posted, inventory_scope=self.preparation_scope)):
             return False
         ids = set()

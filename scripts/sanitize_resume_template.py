@@ -3,7 +3,9 @@
 This standalone package operation uses no product code or workbook engine.
 Only the closed static-caption map survives; dynamic cells retain styles only.
 """
+from contextlib import suppress
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 import argparse
 import hashlib
 import zipfile
@@ -41,6 +43,30 @@ CAPTIONS = {
             'Baris belum dipetakan', 'Hasil', 'Keterangan'))},
     },
 }
+
+
+def _publish_zip(output, destination):
+    destination = Path(destination)
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    staged = None
+    try:
+        with NamedTemporaryFile(dir=destination.parent, prefix='.resume-template-',
+                                suffix='.tmp', delete=False) as stream:
+            staged = Path(stream.name)
+            with zipfile.ZipFile(stream, 'w', zipfile.ZIP_DEFLATED) as archive:
+                for name, raw in output.items():
+                    archive.writestr(name, raw)
+        with zipfile.ZipFile(staged) as archive:
+            if archive.testzip() is not None:
+                raise ValueError('Invalid sanitized template package')
+        digest = hashlib.sha256(staged.read_bytes()).hexdigest()
+        staged.replace(destination)
+    except BaseException:
+        if staged is not None:
+            with suppress(OSError):
+                staged.unlink(missing_ok=True)
+        raise
+    return digest
 
 
 def sanitize(source, destination):
@@ -104,11 +130,6 @@ def sanitize(source, destination):
                     if child.tag in {f'{{{C}}}{t}' for t in ('strCache', 'numCache', 'multiLvlStrCache')}:
                         parent.remove(child)
         output[name] = ET.tostring(root, encoding='utf-8', xml_declaration=True)
-    destination = Path(destination)
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    with zipfile.ZipFile(destination, 'w', zipfile.ZIP_DEFLATED) as archive:
-        for name, raw in output.items():
-            archive.writestr(name, raw)
     # Detect accidental retention in chart metadata or another non-cell part.
     if 'xl/sharedStrings.xml' in parts:
         approved = {text for cells in CAPTIONS.values() for text in cells.values()}
@@ -118,10 +139,10 @@ def sanitize(source, destination):
         retained = {node.text for raw in output.values() for node in ET.fromstring(raw).iter()}
         if any(len(text) >= 8 and text not in approved and text in retained
                for text in original_strings):
-            destination.unlink()
             raise ValueError('Unapproved original string remains in sanitized package')
+    digest = _publish_zip(output, destination)
     # Do not emit any source values, source filename or source metadata.
-    print(f'Sanitized {len(output)} parts; SHA256 {hashlib.sha256(destination.read_bytes()).hexdigest()}')
+    print(f'Sanitized {len(output)} parts; SHA256 {digest}')
 
 
 if __name__ == '__main__':

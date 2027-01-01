@@ -1,0 +1,4 @@
+QWidget#workspaceShell QPushButton { padding: 3px 8px; }
+QWidget#workspaceShell QPushButton:focus { padding: 2px 7px; }
+QWidget#workspaceShell QPushButton[role="generator"] { min-height: 0; padding: 4px 8px; }
+QWidget#workspaceShell QPushButton[role="generator"]:focus { padding: 3px 7px; }
