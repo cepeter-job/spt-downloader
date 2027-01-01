@@ -70,9 +70,12 @@ def assert_saved_l7(run, folder, model):
     # Match the save_output wrapper's scoped PDF declaration, then keep the
     # lower-level export/mapping-report assertions independent of publication.
     current = {**run, 'output_attachments': coretax.attachment_declarations(run),
-               'output_json': coretax.json_output_names(run)}
-    with coretax.json_custody(run, folder, published=False) as (items, streams):
+               'json_output_layout': coretax.JSON_OUTPUT_LAYOUT}
+    current['output_json'] = coretax.json_output_names(current)
+    with coretax.json_custody(run, folder, published=False,
+                              target_layout=coretax.JSON_OUTPUT_LAYOUT) as (items, streams):
         coretax.copy_held_json(items, streams, folder)
+    assert [item['relative_path'] for item in items] == current['output_json']
     paths = exporter.export_split_workbooks(current, folder, mapping_reports=reports)
     assert run == before
     coretax.verify_outputs(current, folder)

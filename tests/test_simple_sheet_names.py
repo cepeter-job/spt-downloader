@@ -1,6 +1,5 @@
 """Synthetic SPT tab-name contracts; execution is GitHub-runner-only."""
 from copy import deepcopy
-import json
 import re
 
 import pytest
