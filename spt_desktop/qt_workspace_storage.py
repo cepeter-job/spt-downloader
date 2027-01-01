@@ -87,11 +87,6 @@ def _registration_record(path):
     return value if isinstance(value, dict) else False
 
 
-def _registration_owner(path):
-    record = _registration_record(path)
-    return _record_owner(record)
-
-
 def _record_owner(record):
     if record is None:
         return None

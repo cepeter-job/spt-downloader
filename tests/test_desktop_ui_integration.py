@@ -3927,19 +3927,6 @@ def test_upload_confirmation_dialog_replies_once(window, monkeypatch, tmp_path):
     assert app._interaction is None
 
 
-def _force_paper_selection(editor, keep_indices):
-    """Simulate selection drift for scope-recheck tests.
-
-    The display-only listbox refuses every mutation while disabled, so a
-    test that needs a drifted scope toggles the Tk state directly.
-    """
-    editor.paper_list.configure(state='normal')
-    editor.paper_list.selection_clear(0, 'end')
-    for index in keep_indices:
-        editor.paper_list.selection_set(index)
-    editor.paper_list.configure(state='disabled')
-
-
 def _audit_editor_with_positions(root, app):
     from spt_desktop.audit_program import AuditPosition, WORKING_PAPERS
 
