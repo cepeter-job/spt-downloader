@@ -40,7 +40,8 @@ repository/
   coretax_mpn_export.py              Domain and role naming for shared product code
   spt_desktop/
     qt_app.py, qt_workspace.py       Qt orchestration and widgets
-    app.py                          Legacy Tk UI and shared preferences
+    app.py                          Legacy Tk UI
+    desktop_preferences.py          Shared desktop defaults, loading, and saving
     controller.py, worker.py        Job lifecycle and owned worker dispatch
     faktur_checkpoint.py            Feature and role naming for desktop code
     runtime.py, diagnostics.py       Worker resource allowlist and diagnostic mirror
@@ -212,18 +213,16 @@ the checkout root on a Windows runner; make sure the `uv` version matches policy
 uv --version
 uv python install cpython-3.14.8-windows-x86_64-none --no-bin --no-registry
 uv venv --python 3.14.8+gil --managed-python .venv
-uv pip sync --python .venv/Scripts/python.exe --require-hashes --only-binary :all: locks/test.txt
+uv pip sync --python .venv/Scripts/python.exe --require-hashes --only-binary :all: locks/test.txt locks/desktop-qt-windows.txt
 .venv/Scripts/python.exe --version
 ```
 
 Managed Python avoids dependence on the old Windows Python installer. `--no-bin` and `--no-registry` prevent this installation step from registering interpreters/global executables. `uv pip sync` makes the environment packages match the lock, including transitive dependencies and hashes. Do not add `--trusted-host` or disable TLS verification when downloads fail.
 
-`setup.cmd` is the user CLI setup path and installs runtime dependencies. That script checks the exact `uv` version and then rebuilds the checkout-specific `.venv`; do not store work or data inside `.venv`. For development use `locks/test.txt`; for packaging use `locks/build.txt`. The build lock also provides test dependencies. Lock changes are described in the [Python policy](python-314.md#memperbarui-dependensi-dan-lock).
+`setup.cmd` is the user CLI setup path and installs runtime dependencies. That script checks the exact `uv` version and then rebuilds the checkout-specific `.venv`; do not store work or data inside `.venv`. For development use `locks/test.txt`, plus `locks/desktop-qt-windows.txt` on Windows. For Windows packaging, use `locks/build.txt` with the Qt lock. Lock changes are described in the [Python policy](python-314.md#memperbarui-dependensi-dan-lock).
 
-Automated desktop checks use synthetic fixtures. For Qt tests, sync
-`locks/desktop-qt-windows.txt` alongside `locks/test.txt`, as the
-[Windows Qt desktop workflow](../.github/workflows/desktop-qt.yml) does.
-See the [source/frozen self-test](#membuat-executable-windows) for packaging.
+Automated desktop checks use synthetic fixtures. See the
+[source/frozen self-test](#membuat-executable-windows) for packaging.
 
 <a id="pengujian-lokal"></a>
 
@@ -237,12 +236,15 @@ checkpoints. The example uses the Windows job's `RUNNER_TEMP`:
 ```powershell
 $SptTestTemp = Join-Path $env:RUNNER_TEMP "spt-pytest-reference"
 .venv/Scripts/python.exe -m pytest tests -p scripts.ci_tests --ci-workload portable -q --basetemp "$SptTestTemp/portable"
+$env:SPT_QT_TEST_REQUIRED = '1'
 .venv/Scripts/python.exe -m pytest tests -p scripts.ci_tests --ci-workload windows -q --basetemp "$SptTestTemp/windows"
 ```
 
 The portable workload gives early feedback. The Windows workload without `--ci-shard`
 runs the full suite, including portable logic, then real browser/GUI/native where
 the tests require it; fixtures and payloads remain synthetic.
+`SPT_QT_TEST_REQUIRED=1` makes missing PySide6 fail the Qt fixture instead of
+skipping it.
 The Windows example above is the serial form. Regular CI gives each
 runner its own `--ci-shard` position (`0/12` through `11/12`), together with `--ci-manifest`, then
 verifies the combined inventory before packaging. Do not run multiple
