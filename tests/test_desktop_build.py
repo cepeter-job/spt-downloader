@@ -21,6 +21,8 @@ def test_packaging_command_is_thin_windowed_and_explicit(tmp_path):
         str(tmp_path/'source'/'LICENSE'), str(tmp_path/'source'/'build-info.json')}
     assert set(data)==expected
     assert not any('*' in arg for arg in command)
+    collect = command[command.index('--collect-data') + 1:command.index('--collect-data') + 2]
+    assert collect == ['qt_material']
     exclusions=[command[i+1] for i,v in enumerate(command) if v=='--exclude-module']
     assert {'playwright','openpyxl','pytest','tkinter'}.issubset(exclusions)
     assert command[command.index('--name') + 1] == 'SPTDownloader'

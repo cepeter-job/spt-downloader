@@ -34,6 +34,7 @@ def build_command(root,output,uv_binary,*,update_marker=None):
     if update_marker is not None:
         command.extend(['--add-data', str(update_marker) + ';.'])
     command.extend(['--add-binary',str(uv_binary)+';tools'])
+    command.extend(['--collect-data', 'qt_material'])
     for name in ('playwright','openpyxl','pytest','uv','tkinter'):
         command.extend(['--exclude-module',name])
     command.append(str(root/'spt_qt.py'))
