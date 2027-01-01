@@ -76,7 +76,7 @@ class AuditFormDialog(QDialog):
         elif multiline:
             field = QPlainTextEdit(value)
             field.setTabChangesFocus(True)
-            field.setMinimumHeight(92)
+            field.setMinimumHeight(120)
         else:
             field = QLineEdit(value)
         self.fields[name] = add_field(self.form, key, field)
