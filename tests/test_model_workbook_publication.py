@@ -112,6 +112,17 @@ def test_old_combined_outputs_are_preserved_and_new_layout_uses_a_new_folder(tmp
     coretax.verify_outputs(run, final)
 
 
+def test_retired_combined_workbook_is_refused(tmp_path):
+    downloads = tmp_path / 'Downloads'
+    run, old = legacy_export(downloads)
+    combined = old / 'SPT_Badan.xlsx'
+    exporter.export_workbook(run, combined)
+    before = physical_bytes(old)
+    with pytest.raises(ValueError, match='proof|scope'):
+        output.existing_outputs(run, downloads)
+    assert physical_bytes(old) == before
+
+
 @pytest.mark.parametrize('format_name', ['forms'])
 def test_old_layout_migration_does_not_ignore_wrong_taxpayer_scope(tmp_path, format_name):
     downloads = tmp_path / 'Downloads'

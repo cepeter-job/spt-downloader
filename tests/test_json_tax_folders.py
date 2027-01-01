@@ -39,7 +39,8 @@ def legacy_export(run, source):
     run['template_mapping'] = []
     run['output_files'] = list(coretax.export_split_workbooks(
         run, source, mapping_reports=run['template_mapping']))
-    coretax.verify_outputs(run, source)
+    # Retired-layout fixture: published verification must refuse it, so the
+    # fixture is built from writers/custody copies only, never verified.
     (source / 'run.json').write_text(json.dumps(run), encoding='utf-8')
 
 
@@ -67,6 +68,15 @@ def test_cli_and_desktop_use_spt_names_without_changing_original_evidence(tmp_pa
         assert checkpoint_bodies(final, capture, record, capture['scope'],
                                  published=True, output_layout=LAYOUT)
     coretax.verify_outputs(run, final)
+
+
+def test_fresh_dom_only_save_needs_no_layout_stamp(tmp_path):
+    from support_runs import fixture_run
+    run = fixture_run()
+    assert 'json_output_layout' not in run
+    coretax.save_output(run, tmp_path)
+    assert run['json_output_layout'] == LAYOUT
+    coretax.verify_outputs(run, tmp_path)
 
 
 @pytest.mark.parametrize('tax', ['../unsafe', 'PPh Badan/PPN', 'UNRECOGNIZED', 'Unsupported tax'])

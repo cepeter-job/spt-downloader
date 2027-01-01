@@ -300,9 +300,11 @@ def _check_output_scope(run, folder, staging=None):
                 elif proof is not None:
                     matches = (all(proof[key] == run[key] for key in ('npwp', 'year', 'year_basis'))
                                and set(workbook_groups(proof)) == {relative})
-                else:
+                elif relative == 'resume.xlsx':
                     scope = summary_scope(workbook)
                     matches = all(scope[key] == run[key] for key in ('npwp', 'year', 'year_basis'))
+                else:
+                    matches = False
             finally:
                 workbook.close()
         except Exception as error:

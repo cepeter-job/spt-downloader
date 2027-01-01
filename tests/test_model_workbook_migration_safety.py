@@ -43,8 +43,8 @@ def test_legacy_migration_resume_binds_first_physical_form_of_the_right_model(tm
     workbook = load_workbook(old / 'resume.xlsx')
     try:
         link = workbook['Daftar SPT']['A6'].hyperlink
-        assert link.target == 'SPT_Badan.xlsx' and link.location == "'Induk (2)'!A1"
-        link.location = "'SYNTHETIC MISSING'!A1" if mutation == 'missing-sheet' else "'Induk'!A1"
+        assert link.target.endswith('_Normal.xlsx') and link.location == "'Induk'!A1"
+        link.location = "'SYNTHETIC MISSING'!A1" if mutation == 'missing-sheet' else "'L-Z'!A1"
         workbook.save(old / 'resume.xlsx')
     finally:
         workbook.close()

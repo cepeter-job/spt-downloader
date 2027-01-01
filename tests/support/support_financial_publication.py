@@ -47,8 +47,5 @@ def legacy_export(downloads, *, format_name='forms'):
     target.mkdir(parents=True)
     for record in run['records']:
         declare_pdf(record, target)
-    exporter.export_workbook(run, target / 'SPT_Badan.xlsx', include_administration=False)
-    targets = {ordinal: ('SPT_Badan.xlsx', name) for ordinal, name in enumerate(
-        ['Induk', 'Induk (2)', 'Induk (3)'], 1)}
-    exporter.export_workbook(run, target / 'resume.xlsx', include_details=False, detail_targets=targets)
+    exporter.export_split_workbooks(run, target)
     return run, target

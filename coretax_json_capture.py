@@ -4811,8 +4811,11 @@ def verify_existing_json(run, folder):
     A destination can contain only some selected attempts. Missing new files
     are allowed; every existing selected file must match its declared bytes.
     """
-    _require_json_output_layout(run)
-    entries = _json_output_entries(run)  # Validate the declared source layout first.
+    _json_output_entries(run)  # Refuse unknown explicit layouts on the source run.
+    # Destination scan uses the current-layout view: a fresh private run has
+    # no stamp yet, and its published destination is always tax-kind-v1.
+    view = {**run, 'json_output_layout': JSON_OUTPUT_LAYOUT}
+    entries = _json_output_entries(view)
     if not entries:
         return
     selected = {item['relative_path']: item

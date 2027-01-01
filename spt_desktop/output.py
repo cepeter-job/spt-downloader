@@ -398,32 +398,18 @@ def _approved_existing_pdfs(run, target, actual, corporate_files, *, validate_al
             workbook = coretax.load_workbook(stream, data_only=False)
             try:
                 proof = read_workbook_proof(workbook)
-                if proof is not None:
-                    for record in proof['records']:
-                        for attachment in record.get('attachments', []):
-                            relative = attachment.get('relative_path')
-                            if relative not in selected and not (validate_all and attachment['status'] == 'COMPLETE'):
-                                continue
-                            if (relative in old or attachment['status'] != 'COMPLETE'
-                                    or (relative in selected and record.get('record_id') != selected[relative]['record_id'])):
-                                raise ValueError('Existing financial PDF lacks its bound workbook proof')
-                            old[relative] = dict(attachment)
-                            record_ids[relative] = record.get('record_id')
-                else:
-                    scope = coretax.summary_scope(workbook)
-                    for row in workbook['Audit'].iter_rows(
-                            min_row=4 if scope['layout'] == 'operator-v1' else 5, max_col=6):
-                        relative = row[5].value
-                        if relative not in selected and not (validate_all and row[2].value == 'COMPLETE'):
+                if proof is None:
+                    raise ValueError('Existing corporate workbook has no supported scope proof')
+                for record in proof['records']:
+                    for attachment in record.get('attachments', []):
+                        relative = attachment.get('relative_path')
+                        if relative not in selected and not (validate_all and attachment['status'] == 'COMPLETE'):
                             continue
-                        if (relative in old or (relative in selected and row[0].value != selected[relative]['record_id'])
-                                or row[2].value != 'COMPLETE' or not row[5].hyperlink
-                                or row[5].hyperlink.target != relative):
-                            raise ValueError('Existing financial PDF lacks its bound Audit declaration')
-                        old[relative] = {'label': row[1].value, 'status': row[2].value,
-                                         'bytes': row[3].value, 'hash': row[4].value,
-                                         'relative_path': relative}
-                        record_ids[relative] = row[0].value
+                        if (relative in old or attachment['status'] != 'COMPLETE'
+                                or (relative in selected and record.get('record_id') != selected[relative]['record_id'])):
+                            raise ValueError('Existing financial PDF lacks its bound workbook proof')
+                        old[relative] = dict(attachment)
+                        record_ids[relative] = record.get('record_id')
             finally:
                 workbook.close()
         if _fingerprint(path) != before:
