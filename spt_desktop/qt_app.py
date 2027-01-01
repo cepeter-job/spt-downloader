@@ -872,13 +872,13 @@ class _WorkspaceJobs:
         message = format_text('main.status.value1.value2', value1=state.terminal_status, value2=message)
         if operation == 'kkp_ews' and state.terminal_status == 'COMPLETE':
             message += '\n' + copy_text('tools.kkp_ews.folder_structure_note')
-            if (operation == 'export' and state.terminal_status == 'PARTIAL' and self._resume_origin
-                    and not (was_stopping or self._closing or self._poll_failed)):
-                terminal_job, origin = event['job_id'], self._resume_origin
-                self._refresh_resume_availability(
-                    lambda jobs: self._offer_resume(terminal_job, origin, jobs))
-            elif operation == 'export':
-                self._refresh_resume_availability()
+        if (operation == 'export' and state.terminal_status == 'PARTIAL' and self._resume_origin
+                and not (was_stopping or self._closing or self._poll_failed)):
+            terminal_job, origin = event['job_id'], self._resume_origin
+            self._refresh_resume_availability(
+                lambda jobs: self._offer_resume(terminal_job, origin, jobs))
+        elif operation == 'export':
+            self._refresh_resume_availability()
         return message
 
     def _show_interaction(self, event, kind, request_id):
