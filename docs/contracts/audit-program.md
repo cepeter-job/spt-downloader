@@ -888,8 +888,13 @@ and in a workspace-root fallback; if draft removal fails, that marker keeps
 reopening from replaying stale saved edits over the posted form. The marker binds
 to the saved file generation, so a later acknowledged save replaces it safely;
 an unbound marker refuses a new save before replacing bytes. Partial, failed, or
-cancelled posting clears the pre-dispatch marker and keeps the recovery file.
-**Simpan Template** still asks
+cancelled posting clears the pre-dispatch marker and keeps the recovery file; if
+that marker cleanup fails, the retained draft stays blocked for explicit
+reconciliation rather than auto-restoring or retrying. An interrupted post
+before consent or before a terminal result leaves a pending marker, which also
+retains the uncertain bytes without automatic replay until reconciliation. A
+confirmed complete post requires the obsolete marker state before stale drafts
+can be discarded. **Simpan Template** still asks
 for a JSON file destination. Legacy Tk keeps its file picker. Synthetic tests cover form-load and
 routing validation, payload construction and mapping refusals, seven-tab
 section layout, linked Pos-pos/Program Uraian rows, readable Pos SPT and

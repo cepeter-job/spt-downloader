@@ -3113,6 +3113,81 @@ def test_qt_audit_sync_conflict_disables_writes_and_keeps_attachments(qt_audit):
     assert len(controller.starts) == starts_before
 
 
+def test_qt_audit_pending_post_marker_retains_draft_without_replay(loaded_qt_audit):
+    from dataclasses import replace
+
+    from PySide6.QtWidgets import QMessageBox
+
+    from spt_desktop.audit_program import mark_local_draft_posting
+    from spt_desktop.ui_copy import copy_text
+
+    dialog, _controller = loaded_qt_audit
+    baseline = dialog._snapshot()
+    progress = replace(
+        baseline,
+        positions=(replace(baseline.positions[0], procedure='Pending post draft'),))
+    dialog._draft = progress
+    dialog._show_rows()
+    dialog.buttons['save'].click()
+    dialog.prompt.button(QMessageBox.StandardButton.Ok).click()
+    path = dialog.local_draft_path
+    assert mark_local_draft_posting(path)
+
+    window = dialog.parentWidget()
+    dialog.reject()
+    window._show_audit_program()
+    reopened = window._tool_dialog
+    assert reopened is not None
+    assert reopened.status.text() == copy_text('audit_program.error.recovery')
+    assert reopened._recovery_progress is None
+    assert not reopened._snapshot().positions
+    assert path.exists()
+
+
+def test_qt_audit_declined_post_with_locked_marker_retains_draft(
+        loaded_qt_audit, monkeypatch):
+    from dataclasses import replace
+    from pathlib import Path
+
+    from PySide6.QtWidgets import QMessageBox
+
+    from spt_desktop.ui_copy import copy_text
+
+    dialog, controller = loaded_qt_audit
+    baseline = dialog._snapshot()
+    progress = replace(
+        baseline,
+        positions=(replace(baseline.positions[0], procedure='Declined post draft'),))
+    dialog._draft = progress
+    dialog._show_rows()
+    dialog.buttons['save'].click()
+    dialog.prompt.button(QMessageBox.StandardButton.Ok).click()
+    path = dialog.local_draft_path
+    marker = path.with_name(path.name + '.obsolete')
+    original_unlink = Path.unlink
+
+    def locked_marker_unlink(self, *args, **kwargs):
+        if self.name.endswith('.obsolete'):
+            raise PermissionError('locked marker')
+        return original_unlink(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, 'unlink', locked_marker_unlink)
+    dialog.buttons['post'].click()
+    controller.request('audit_program_save', 'a' * 32)
+    dialog.prompt.button(QMessageBox.StandardButton.No).click()
+    controller.finish('CANCELLED')
+    assert marker.exists()
+
+    window = dialog.parentWidget()
+    dialog.reject()
+    window._show_audit_program()
+    reopened = window._tool_dialog
+    assert reopened is not None
+    assert reopened.status.text() == copy_text('audit_program.error.recovery')
+    assert reopened._recovery_progress is None
+    assert path.exists()
+
+
 @pytest.fixture
 def qt():
     if os.environ.get('SPT_QT_TEST_REQUIRED') != '1':

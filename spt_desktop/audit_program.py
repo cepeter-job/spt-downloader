@@ -620,7 +620,11 @@ def _merge_position_group(base, current, live):
     if current == base:
         return live
     if len(live) != len(base):
-        return current + tuple(row for row in live if row not in current)
+        merged = list(current)
+        for row in live:
+            if merged.count(row) < live.count(row):
+                merged.append(row)
+        return tuple(merged)
     return current
 
 
@@ -689,7 +693,11 @@ def merge_live_reload(current, baseline, live, catalog=None) -> AuditDraft:
             base_positions.get(key, ()), current_positions[key],
             live_positions.get(key, ())))
     for key in live_order:
-        if key not in current_positions and key not in base_positions:
+        if key in current_positions:
+            continue
+        if key in base_positions and live_positions[key] == base_positions[key]:
+            continue
+        else:
             positions.extend(live_positions[key])
     local_business = current.business_process != baseline.business_process
     local_attachments = current.attachments != baseline.attachments
@@ -1274,17 +1282,22 @@ def save_local_draft(path: Path, draft: AuditDraft, *, npwp, year, case_number,
         if not marker.exists():
             continue
         marker_value = _local_marker_token(marker)
-        try:
-            marker.unlink()
-        except OSError:
+        if marker_value is _LOCAL_MARKER_ERROR:
             _log_local_draft_cleanup_failed()
-            if (marker_value is _LOCAL_MARKER_ERROR or marker_value in (
-                    None, _LOCAL_OBSOLETE_FALLBACK, _LOCAL_OBSOLETE_UNBOUND)
-                    or (isinstance(marker_value, str)
-                        and marker_value.startswith('sha256:'))):
-                raise AuditDraftError('file')
+            raise AuditDraftError('file')
+        _state, generation = _marker_state_generation(marker_value)
+        if generation == _LOCAL_OBSOLETE_UNBOUND or (
+                isinstance(generation, str) and generation.startswith('sha256:')):
+            _log_local_draft_cleanup_failed()
+            raise AuditDraftError('file')
     path.parent.mkdir(parents=True, exist_ok=True)
     _write_record(path, document, limit=_LOCAL_DRAFT_MAX_BYTES)
+    for marker in markers:
+        if marker.exists():
+            try:
+                marker.unlink()
+            except OSError:
+                _log_local_draft_cleanup_failed()
 
 
 def _local_obsolete_markers(path: Path):
@@ -1339,7 +1352,7 @@ def _write_local_marker(marker: Path, marker_value: str) -> bool:
 
 
 def _mark_local_draft_obsolete(path: Path, markers) -> bool:
-    marker_value = _local_generation_value(path)
+    marker_value = 'obsolete:' + _local_generation_value(path)
     written = False
     for marker in markers:
         if _write_local_marker(marker, marker_value):
@@ -1356,7 +1369,7 @@ def mark_local_draft_posting(path: Path) -> bool:
     path = Path(path)
     if not path.exists():
         return True
-    marker_value = _local_generation_value(path)
+    marker_value = 'pending:' + _local_generation_value(path)
     written = False
     for marker in _local_obsolete_markers(path):
         if _write_local_marker(marker, marker_value):
@@ -1386,12 +1399,26 @@ def _local_stat_token(path: Path):
     return f'stat:{stat.st_mtime_ns}:{stat.st_size}'
 
 
+def _marker_state_generation(marker_value):
+    if isinstance(marker_value, str):
+        if marker_value.startswith('pending:'):
+            return 'pending', marker_value.removeprefix('pending:')
+        if marker_value.startswith('obsolete:'):
+            return 'obsolete', marker_value.removeprefix('obsolete:')
+        if marker_value in (_LOCAL_OBSOLETE_FALLBACK, _LOCAL_OBSOLETE_UNBOUND):
+            return 'obsolete', _LOCAL_OBSOLETE_UNBOUND
+        if marker_value.startswith(('stat:', 'sha256:')):
+            return 'obsolete', marker_value
+    return 'obsolete', _LOCAL_OBSOLETE_UNBOUND
+
+
 def _marker_is_current_generation(marker_value, path: Path, payload: bytes) -> bool:
-    if marker_value in (_LOCAL_OBSOLETE_FALLBACK, _LOCAL_OBSOLETE_UNBOUND):
+    _state, generation = _marker_state_generation(marker_value)
+    if generation == _LOCAL_OBSOLETE_UNBOUND:
         return True
-    if marker_value == _local_content_token(payload):
+    if generation == _local_content_token(payload):
         return True
-    return marker_value == _local_stat_token(path)
+    return generation == _local_stat_token(path)
 
 
 def _local_marker_token(marker: Path):
@@ -1411,6 +1438,19 @@ def _unlink_local_marker(marker: Path) -> None:
         _log_local_draft_cleanup_failed()
 
 
+def _matching_marker_state(marker_values, path: Path, payload: bytes):
+    states = []
+    for value in marker_values:
+        if value is None or not _marker_is_current_generation(value, path, payload):
+            continue
+        states.append(_marker_state_generation(value)[0])
+    if 'pending' in states:
+        return 'pending'
+    if 'obsolete' in states:
+        return 'obsolete'
+    return None
+
+
 def _read_local_payload(path: Path, markers):
     marker_values = [_local_marker_token(marker) for marker in markers]
     if any(value is _LOCAL_MARKER_ERROR for value in marker_values):
@@ -1419,12 +1459,14 @@ def _read_local_payload(path: Path, markers):
         with path.open('rb') as stream:
             payload = stream.read(_LOCAL_DRAFT_MAX_BYTES + 1)
     except FileNotFoundError:
-        for marker in markers:
-            if marker.exists():
+        for marker, value in zip(markers, marker_values, strict=True):
+            if value is not None:
                 _unlink_local_marker(marker)
         return None
-    if any(value is not None and _marker_is_current_generation(value, path, payload)
-           for value in marker_values):
+    state = _matching_marker_state(marker_values, path, payload)
+    if state == 'pending':
+        raise AuditDraftError('recovery')
+    if state == 'obsolete':
         clear_local_draft(path)
         return None
     for marker, value in zip(markers, marker_values, strict=True):
