@@ -1,7 +1,81 @@
 """The operator layout is exercised using invented scope and zero source rows."""
 
+import zipfile
+
 from openpyxl import load_workbook
 import pytest
+
+
+def _write_sanitizer_source(path, *, retain_string=False):
+    namespace = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main'
+    marker = 'Synthetic source value'
+    workbook = (
+        f'<definedNames><definedName name="Sample">{marker}</definedName></definedNames>'
+        if retain_string else ''
+    )
+    with zipfile.ZipFile(path, 'w') as archive:
+        archive.writestr('xl/workbook.xml', f'<workbook xmlns="{namespace}">{workbook}</workbook>')
+        archive.writestr('xl/sharedStrings.xml', f'<sst xmlns="{namespace}"><si><t>{marker}</t></si></sst>')
+        archive.writestr(
+            'xl/worksheets/sheet1.xml',
+            f'<worksheet xmlns="{namespace}"><sheetData><row r="1">'
+            '<c r="A1" t="s"><v>0</v></c></row></sheetData></worksheet>',
+        )
+
+
+def test_sanitizer_rejection_preserves_existing_destination(tmp_path):
+    from scripts.sanitize_resume_template import sanitize
+
+    source = tmp_path / 'source.xlsx'
+    destination = tmp_path / 'destination.xlsx'
+    _write_sanitizer_source(source, retain_string=True)
+    destination.write_bytes(b'previous workbook bytes')
+
+    with pytest.raises(ValueError, match='Unapproved original string remains in sanitized package'):
+        sanitize(source, destination)
+
+    assert destination.read_bytes() == b'previous workbook bytes'
+    assert set(tmp_path.iterdir()) == {source, destination}
+
+
+def test_sanitizer_write_failure_preserves_existing_destination(tmp_path, monkeypatch):
+    from scripts.sanitize_resume_template import sanitize
+
+    source = tmp_path / 'source.xlsx'
+    destination = tmp_path / 'destination.xlsx'
+    _write_sanitizer_source(source)
+    destination.write_bytes(b'previous workbook bytes')
+    write_member = zipfile.ZipFile.writestr
+
+    def fail_after_write(archive, name, data):
+        write_member(archive, name, data)
+        raise OSError('synthetic ZIP write failure')
+
+    monkeypatch.setattr(zipfile.ZipFile, 'writestr', fail_after_write)
+    with pytest.raises(OSError, match='synthetic ZIP write failure'):
+        sanitize(source, destination)
+
+    assert destination.read_bytes() == b'previous workbook bytes'
+    assert set(tmp_path.iterdir()) == {source, destination}
+
+
+def test_sanitizer_replaces_existing_destination_with_clean_package(tmp_path):
+    from scripts.sanitize_resume_template import sanitize
+
+    source = tmp_path / 'source.xlsx'
+    destination = tmp_path / 'destination.xlsx'
+    _write_sanitizer_source(source)
+    destination.write_bytes(b'previous workbook bytes')
+
+    sanitize(source, destination)
+
+    with zipfile.ZipFile(destination) as archive:
+        assert archive.testzip() is None
+        assert set(archive.namelist()) == {'xl/workbook.xml', 'xl/worksheets/sheet1.xml'}
+        sheet = archive.read('xl/worksheets/sheet1.xml')
+        assert b'<t>Laporan Sedot SPT</t>' in sheet
+        assert b'Synthetic source value' not in sheet
+    assert set(tmp_path.iterdir()) == {source, destination}
 
 
 def empty_run():
