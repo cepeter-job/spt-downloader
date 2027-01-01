@@ -258,6 +258,24 @@ def test_builder_overlays_reviewed_fields_and_preserves_loaded_data():
     ]
 
 
+def test_builder_maps_bundled_method_alias_to_synced_code():
+    from dataclasses import replace
+
+    from spt_desktop.audit_program_catalog import load_bundled_catalog
+    from spt_desktop.audit_program_payload import build_save_payload
+
+    catalog = copy.deepcopy(load_bundled_catalog())
+    catalog['methods']['AUDIT_METHODS_01'] = 'Secara langsung'
+    base = draft()
+    changed = draft(positions=(replace(base.positions[0], method='Langsung'),))
+    envelope = build_save_payload(
+        view_payload(), WORKFLOW_STEP_ID, COMPONENT_ID, changed, catalog=catalog)
+    row = envelope['Data'][
+        'UraianIdentifikasiMasalahDanPosSptTahunanPPhBadanSektorUmumPerdaganganDanJasaYangDiperiksas'
+    ][0]
+    assert row['AuditMethods2A'] == 'AUDIT_METHODS_01'
+
+
 def test_builder_removes_only_exact_staged_lampiran_identities():
     from spt_desktop.audit_program_payload import build_save_payload
     from spt_desktop.audit_program_api import AuditProgramRefused, validate_save_payload

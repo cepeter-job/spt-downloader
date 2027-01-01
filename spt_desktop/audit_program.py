@@ -490,12 +490,65 @@ def _remap_catalog_positions(positions, old, new):
             position.return_type, old['return_sheet_types'], new['return_sheet_types']),
         position=position.position,
         objective=position.objective,
-        method=_remap_catalog_caption(position.method, old['methods'], new['methods']),
+        method=_remap_catalog_method(position.method, old['methods'], new['methods']),
         technique=_remap_technique_tokens(
             position.technique, old['techniques'], new['techniques']),
         procedure=position.procedure,
         assignee=position.assignee,
     ) for position in positions)
+
+
+def _remap_catalog_method(value, old_values, new_values):
+    """Remap one method caption or code, including the bundled legacy alias.
+
+    The bundled catalog uses ``Langsung`` while the live reference catalog
+    uses ``Secara langsung`` for the same stable ``AUDIT_METHODS_01`` code.
+    A draft saved before a refresh keeps working through that stable code.
+    Unknown free text still refuses instead of being guessed.
+    """
+    if value == '':
+        return value
+    try:
+        return _remap_catalog_caption(value, old_values, new_values)
+    except AuditCatalogError:
+        bundled = load_bundled_catalog().get('methods', {})
+        code = _code_for(value, bundled)
+        if code in new_values:
+            return new_values[code]
+        raise
+
+
+def normalize_method(value, catalog=None):
+    """Resolve one draft method value to the active catalog caption."""
+    if not isinstance(value, str) or value == '':
+        return value
+    entries = load_bundled_catalog() if catalog is None else catalog
+    methods = entries.get('methods') if isinstance(entries, dict) else None
+    if not isinstance(methods, dict) or not methods:
+        return value
+    if value in methods:
+        return methods[value]
+    if value in methods.values():
+        return value
+    bundled = load_bundled_catalog().get('methods', {})
+    code = _code_for(value, bundled)
+    if code in methods:
+        return methods[code]
+    return value
+
+
+def normalize_draft_methods(draft, catalog=None):
+    """Normalize only method captions; other draft fields stay untouched."""
+    entries = load_bundled_catalog() if catalog is None else catalog
+    methods = entries.get('methods') if isinstance(entries, dict) else None
+    if not isinstance(methods, dict) or not methods:
+        return draft
+    positions = tuple(
+        replace(position, method=normalize_method(position.method, entries))
+        for position in draft.positions)
+    if positions == draft.positions:
+        return draft
+    return replace(draft, positions=positions)
 
 
 def _remap_catalog_techniques(value, old, new):
@@ -531,6 +584,8 @@ def draft_to_record(draft: AuditDraft, *, require_positions: bool = True,
                     require_papers: bool = True, catalog=None,
                     allow_duplicates: bool = False) -> dict:
     """Return a JSON-safe draft record for private worker/GUI delivery."""
+    if catalog is not None:
+        draft = normalize_draft_methods(draft, catalog)
     validate_draft(draft, require_positions=require_positions, require_papers=require_papers,
                    catalog=catalog, allow_duplicates=allow_duplicates)
     record = asdict(draft)
@@ -539,6 +594,56 @@ def draft_to_record(draft: AuditDraft, *, require_positions: bool = True,
     record['documents_to_borrow'] = [asdict(document) for document in draft.documents_to_borrow]
     record['detail_rows'] = [asdict(detail) for detail in draft.detail_rows]
     return record
+
+
+def merge_live_reload(current, baseline, live, catalog=None) -> AuditDraft:
+    """Merge local editor progress onto fresh live data after catalog reload.
+
+    Positions keep local additions and edits while untouched rows follow the
+    fresh live record; locally deleted rows stay deleted. Borrow documents and
+    Detail Tujuan rows keep the local collection only when the operator
+    changed it relative to the loaded baseline. Locked header fields always
+    come from the live record, while an edited purpose is preserved.
+    """
+    purpose = live.purpose if current.purpose == baseline.purpose else current.purpose
+    base_positions = {
+        duplicate_position_key(position, catalog): position
+        for position in baseline.positions
+    }
+    live_positions = {
+        duplicate_position_key(position, catalog): position
+        for position in live.positions
+    }
+    positions = []
+    seen = set()
+    for position in current.positions:
+        key = duplicate_position_key(position, catalog)
+        if key in base_positions and base_positions[key] == position:
+            if key in live_positions:
+                positions.append(live_positions[key])
+            seen.add(key)
+        elif key not in seen:
+            positions.append(position)
+            seen.add(key)
+    for position in live.positions:
+        key = duplicate_position_key(position, catalog)
+        if key not in seen and key not in base_positions:
+            positions.append(position)
+            seen.add(key)
+    local_documents = current.documents_to_borrow != baseline.documents_to_borrow
+    local_details = current.detail_rows != baseline.detail_rows
+    local_business = current.business_process != baseline.business_process
+    local_attachments = current.attachments != baseline.attachments
+    return replace(
+        live,
+        purpose=purpose,
+        positions=tuple(positions),
+        documents_to_borrow=(
+            current.documents_to_borrow if local_documents else live.documents_to_borrow),
+        detail_rows=current.detail_rows if local_details else live.detail_rows,
+        business_process=current.business_process if local_business else live.business_process,
+        attachments=current.attachments if local_attachments else live.attachments,
+    )
 
 
 def _documents_from_record(value):
@@ -783,6 +888,7 @@ def _v2_detail(detail, techniques):
 
 def _v2_record(draft, entries):
     """Convert one validated draft into the schema version 2 code-based record."""
+    draft = normalize_draft_methods(draft, entries)
     versions = _catalog_values(entries, 'document_versions', 'version')
     papers = _catalog_values(entries, 'working_papers', 'papers')
     returns = _catalog_values(entries, 'return_sheet_types', 'position')

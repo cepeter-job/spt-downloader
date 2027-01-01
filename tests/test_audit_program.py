@@ -835,3 +835,78 @@ def test_legacy_text_document_note_loads_as_one_row(tmp_path):
     template_path = tmp_path / 'template.json'
     template_path.write_text(json.dumps({'schema_version': 1, **record}), encoding='utf-8')
     assert load_template(template_path).documents_to_borrow == ()
+
+
+def test_method_alias_normalizes_and_reconciles_to_synced_caption():
+    import copy
+    from dataclasses import replace
+
+    from spt_desktop.audit_program import (
+        AuditCatalogError, AuditDraft, WORKING_PAPERS, draft_to_record,
+        normalize_method, reconcile_draft_catalog,
+    )
+    from spt_desktop.audit_program_catalog import load_bundled_catalog
+
+    catalog = copy.deepcopy(load_bundled_catalog())
+    catalog['methods']['AUDIT_METHODS_01'] = 'Secara langsung'
+    paper = WORKING_PAPERS[0]
+    position = AuditPosition(
+        paper, 'SPT PPh Badan Rupiah', 'EWS_SDT_SD_TOT01_ACC01',
+        method='Langsung', technique='Wawancara')
+    original = AuditDraft(
+        case_url=CASE_URL, document_version='Normal', purpose='Menguji Kepatuhan',
+        period_start='2025-01', period_end='2025-12', working_papers=(paper,),
+        positions=(position,))
+    assert normalize_method('Langsung', catalog) == 'Secara langsung'
+    assert normalize_method('AUDIT_METHODS_01', catalog) == 'Secara langsung'
+    assert normalize_method('Unknown method', catalog) == 'Unknown method'
+    record = draft_to_record(original, catalog=catalog)
+    assert record['positions'][0]['method'] == 'Secara langsung'
+    reconciled = reconcile_draft_catalog(original, catalog, catalog)
+    assert reconciled.positions[0].method == 'Secara langsung'
+    unknown = replace(original, positions=(replace(position, method='Unknown method'),))
+    with pytest.raises(AuditCatalogError, match='catalog'):
+        reconcile_draft_catalog(unknown, catalog, catalog)
+
+
+def test_merge_live_reload_preserves_local_progress_and_adopts_fresh_rows():
+    from dataclasses import replace
+
+    from spt_desktop.audit_program import (
+        AuditDetail, AuditDocument, AuditDraft, merge_live_reload,
+    )
+
+    paper = 'Kertas Kerja Bea Meterai'
+    return_type = 'SPT PPh Badan Rupiah'
+
+    def position(number, procedure=''):
+        return AuditPosition(
+            paper, return_type, f'EWS_SDT_SD_TOT01_ACC0{number}', procedure=procedure)
+
+    baseline = AuditDraft(
+        case_url=CASE_URL, document_version='Normal', purpose='Menguji Kepatuhan',
+        period_start='2025-01', period_end='2025-12', working_papers=(paper,),
+        positions=(position(1, 'Base one'), position(2, 'Base two'),
+                   position(3, 'Base three')),
+        documents_to_borrow=(AuditDocument('Base document'),),
+        detail_rows=(AuditDetail('Base detail', '', ''),))
+    current = replace(
+        baseline,
+        positions=(position(1, 'Local one'), position(2, 'Base two'),
+                   position(4, 'Local add')),
+        documents_to_borrow=(AuditDocument('Local document'),))
+    live = replace(
+        baseline,
+        positions=(position(1, 'Live one'), position(2, 'Live two'),
+                   position(3, 'Live three'), position(5, 'Live add')),
+        documents_to_borrow=(AuditDocument('Live document'),),
+        detail_rows=(AuditDetail('Live detail', '', ''),))
+    merged = merge_live_reload(current, baseline, live)
+    assert [(item.position, item.procedure) for item in merged.positions] == [
+        ('EWS_SDT_SD_TOT01_ACC01', 'Local one'),
+        ('EWS_SDT_SD_TOT01_ACC02', 'Live two'),
+        ('EWS_SDT_SD_TOT01_ACC04', 'Local add'),
+        ('EWS_SDT_SD_TOT01_ACC05', 'Live add'),
+    ]
+    assert merged.documents_to_borrow == (AuditDocument('Local document'),)
+    assert merged.detail_rows == (AuditDetail('Live detail', '', ''),)

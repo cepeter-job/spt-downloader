@@ -588,14 +588,14 @@ class _AuditLiveLoad:
             return
         self._before_discard(lambda: self._start_load(url), for_load=True)
 
-    def _start_load(self, url):
-        if self._start(url, 'audit_program.loading'):
+    def _start_load(self, url, message='audit_program.loading'):
+        if self._start(url, message):
             if url != self._draft.case_url:
                 self._attachment_label = ''
                 self._invalidate_loaded()
             self._load_case_url = url
             self._staged = None
-            self._begin(Phase.LOADING, 'audit_program.loading')
+            self._begin(Phase.LOADING, message)
         else:
             self.status.setText(copy_text('audit_program.error.start'))
 
@@ -608,8 +608,10 @@ class _AuditLiveLoad:
         else:
             self.status.setText(copy_text('audit_program.error.sync_start'))
 
-    def _finish_sync(self):
+    def _finish_sync(self, *, closing=False):
         prior = self._draft_catalog
+        had_live = self._state.live_loaded and self._provenance is not None
+        url = self._mapping_case_url or self._draft.case_url
         try:
             entries = self._catalog_loader()
             reconcile_draft_catalog(AuditDraft(document_version='', purpose=''), prior, entries)
@@ -631,7 +633,17 @@ class _AuditLiveLoad:
         self._mapping_case_url = None
         self._populate(current)
         self._baseline = baseline
-        self.status.setText(copy_text('audit_program.sync_complete'))
+        if closing or not url:
+            self.status.setText(copy_text('audit_program.sync_complete'))
+            return
+        self._pending_sync_reload = (
+            url, current if had_live else None, baseline if had_live else None)
+        self._start_load(url, 'audit_program.sync_reload_loading')
+        if self._state.phase is not Phase.LOADING:
+            self._pending_sync_reload = None
+        else:
+            self.status.setText(copy_text('audit_program.sync_reload_loading'))
+            self._apply_state()
 
     def _begin(self, phase, key):
         start = {
@@ -792,7 +804,7 @@ class AuditProgramDialog(_AuditLayout, _AuditRows, _AuditRowEditors, _AuditLocal
         if phase is Phase.LOADING:
             self._finish_load(status, code, closing=closing)
         elif phase is Phase.SYNCING and status == 'COMPLETE':
-            self._finish_sync()
+            self._finish_sync(closing=closing)
         elif phase in (Phase.POSTING, Phase.UPLOADING):
             self._finish_write(phase, status, code)
         self._stopping = self._write_confirmed = False
@@ -801,6 +813,7 @@ class AuditProgramDialog(_AuditLayout, _AuditRows, _AuditRowEditors, _AuditLocal
     def _finish_load(self, status, code, *, closing):
         staged, self._staged = self._staged, None
         url, self._load_case_url = self._load_case_url, None
+        pending, self._pending_sync_reload = self._pending_sync_reload, None
         mismatch, self._load_period_mismatch = self._load_period_mismatch, False
         if mismatch:
             if not self._stopping:
@@ -818,16 +831,30 @@ class AuditProgramDialog(_AuditLayout, _AuditRows, _AuditRowEditors, _AuditLocal
         draft, digest, overlay, self._live_attachments = staged
         if not draft.working_papers:
             draft = replace(draft, working_papers=tuple(self._catalog['working_papers'].values()))
+        live_draft = draft
+        auto_reload = (
+            pending is not None and url is not None and pending[0] == live_draft.case_url)
+        if auto_reload and pending[1] is not None and pending[2] is not None:
+            draft = merge_live_reload(pending[1], pending[2], live_draft, self._catalog)
+        prior_deletions = list(self._deletions)
         self._draft_catalog = self._catalog
-        self._deletions.clear()
+        if auto_reload:
+            self._deletions[:] = [row for row in prior_deletions
+                                  if row in self._live_attachments]
+        else:
+            self._deletions.clear()
         self._state.exit_recovery()
         self._state.exit_mapping_recovery()
         self._mapping_case_url = None
         self._state.set_live_loaded(True)
         self._provenance = draft.case_url, digest, overlay
         self._populate(draft)
-        self.status.setText(copy_text('audit_program.loaded_live'))
-        if not closing:
+        if auto_reload:
+            self._baseline = live_draft
+            self.status.setText(copy_text('audit_program.sync_reloaded'))
+        else:
+            self.status.setText(copy_text('audit_program.loaded_live'))
+        if not closing and not auto_reload:
             prompt = self.prompt = QMessageBox(
                 QMessageBox.Icon.Information, copy_text('audit_program.load_live'),
                 copy_text('audit_program.load_success_popup'), QMessageBox.StandardButton.Ok, self)

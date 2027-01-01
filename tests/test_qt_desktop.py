@@ -2471,13 +2471,13 @@ def test_qt_audit_catalog_recovery_keeps_previous_draft(qt_audit):
     dialog.buttons['sync'].click()
     assert controller.starts[-1] == (url, {'sync_catalog': True})
     controller.finish('COMPLETE')
+    assert controller.starts[-1] == (url, {})
     assert not dialog.buttons['sync'].isEnabled()
-
-    dialog.buttons['load'].click()
-    _finish_audit_lookup(controller, [_audit_case_row(controller)])
     controller.request('audit_program', 'a' * 32)
     controller.finish('COMPLETE')
-    dialog.prompt.accept()
+    assert dialog.prompt is None
+    assert dialog.status.text() == copy_text('audit_program.sync_reloaded')
+    assert dialog._live_loaded
     prior = dialog._snapshot()
     return_types = dict(controller.catalog['return_sheet_types'])
     del return_types['ICT_RCITR']
@@ -2495,6 +2495,66 @@ def test_qt_audit_catalog_recovery_keeps_previous_draft(qt_audit):
     prompt.button(QMessageBox.StandardButton.No).click()
     assert len(controller.starts) == 4
     assert dialog._snapshot() == prior
+
+
+def test_qt_audit_layout_removes_close_and_supports_maximize(qt_audit):
+    from PySide6.QtCore import Qt
+    from PySide6.QtWidgets import QPushButton
+
+    from spt_desktop.ui_copy import copy_text
+
+    dialog, _ = qt_audit
+    assert dialog.windowFlags() & Qt.WindowType.WindowMaximizeButtonHint
+    assert not hasattr(dialog, 'close_button')
+    texts = [button.text() for button in dialog.findChildren(QPushButton)]
+    assert copy_text('tools.close') not in texts
+    assert copy_text('audit_program.post_coretax') in texts
+    assert not dialog.buttons['post'].isEnabled()
+    dialog.showMaximized()
+    assert dialog.isMaximized()
+    dialog.showNormal()
+
+
+def test_qt_audit_sync_preserves_progress_and_reloads_live(loaded_qt_audit):
+    import copy
+    from dataclasses import replace
+
+    from spt_desktop.audit_program import catalog_digest
+    from spt_desktop.ui_copy import copy_text
+
+    dialog, controller = loaded_qt_audit
+    url = controller.packets['audit_program_save']['case_url']
+    prior = dialog._snapshot()
+    progress = replace(
+        prior,
+        positions=(replace(prior.positions[0], procedure='Local progress'),))
+    dialog._draft = progress
+    dialog._show_rows()
+
+    changed = copy.deepcopy(controller.catalog)
+    changed['methods']['AUDIT_METHODS_01'] = 'Secara langsung'
+    controller.catalog = changed
+    load = controller.packets['audit_program']
+    live_position = dict(
+        load['draft']['positions'][0], procedure='Fresh live',
+        method='Secara langsung')
+    controller.packets['audit_program'] = dict(
+        load, draft=dict(load['draft'], positions=[live_position]),
+        catalog_digest=catalog_digest(changed))
+
+    dialog.buttons['sync'].click()
+    assert controller.starts[-1] == (url, {'sync_catalog': True})
+    controller.finish('COMPLETE')
+    assert controller.starts[-1] == (url, {})
+    assert dialog.status.text() == copy_text('audit_program.sync_reload_loading')
+    controller.request('audit_program', 'b' * 32)
+    controller.finish('COMPLETE')
+    assert dialog.prompt is None
+    assert dialog.status.text() == copy_text('audit_program.sync_reloaded')
+    assert dialog._snapshot().positions[0].procedure == 'Local progress'
+    assert dialog._baseline.positions[0].procedure == 'Fresh live'
+    assert dialog._provenance is not None
+    assert dialog.buttons['post'].isEnabled()
 
 
 @pytest.mark.parametrize('approve', [False, True])

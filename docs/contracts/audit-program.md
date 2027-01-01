@@ -497,7 +497,11 @@ the legacy `attachments` draft field stays only for local draft/template
 compatibility and is never overlaid. The row dialog presents **Tujuan Kegiatan**, **Teknik Pemeriksaan**, and
 **Prosedur Audit** with **Simpan** and **Atur Ulang**; **Prosedur Audit** uses
 a multi-line text box with a 120 px minimum height, matching the position
-procedure input; a row requires a
+procedure input. The Qt Audit Program window is resizable and supports
+maximize; it has no redundant footer **Tutup** button because the window close
+control remains available, and **Posting KKP ke Coretax** occupies the
+bottom-right footer position. The method editor is a catalog choice list, not
+free text. A row requires a
 non-empty activity purpose, technique choices use the multi-select catalog list
 (stored as semicolon-separated draft text and mapped back to stable codes in the
 payload), and the procedure is optional. Live Detail Tujuan rows decode into
@@ -677,7 +681,7 @@ state. Only **Sync Data Coretax** (plus **Muat Data Live Coretax** and
 **Hentikan Proses** while busy) is enabled until the reviewed reference read
 refreshes the catalog; all editing, template, row/document, upload,
 local-save and posting actions stay disabled, and a successful sync exits
-mapping recovery so the operator must run **Muat Data Live Coretax** again.
+mapping recovery and automatically reloads the live form before editing resumes.
 If the refreshed catalog conflicts with the preserved draft, the explicit
 catalog-recovery state below applies. Any provenance invalidation (template
 load, changed case link, failed sync recovery, uncertain write, mapping refusal
@@ -752,7 +756,19 @@ reloads the workspace catalog only after that verified completion. It
 reconciles the active draft, position rows and baseline by stable catalog code,
 so reordered entries or renamed captions preserve the selected working papers
 and profile; the working-paper listbox is rebuilt from the active catalog before
-selection so renamed or reordered entries keep their stable-code selection. A
+selection so renamed or reordered entries keep their stable-code selection. The
+successful sync then automatically runs the live form read again using the same
+case link. When the editor already held a committed live draft, the fresh live
+data becomes the new stale-write baseline and local progress is merged onto it:
+locally edited or added positions are preserved, locally deleted positions stay
+deleted, untouched positions take the fresh live rows, new live rows are
+appended, changed borrow-document and Detail Tujuan collections stay local while
+unchanged collections follow the fresh live data, and locked header fields come
+from the live record while an edited purpose is preserved. Staged Lampiran
+deletions are kept only when the exact row identity remains in the fresh live
+attachments. A reload after mapping recovery has no prior live provenance, so it
+just commits the fresh live draft. A failed, cancelled, or stopped automatic
+reload keeps the reconciled draft and previous provenance. A
 successful refresh whose catalog removes a code used by the active draft is
 refused explicitly and adopts the new workspace catalog as the active catalog,
 without dropping the previous draft. It invalidates loaded provenance and
@@ -765,7 +781,9 @@ stays intact until a matched successful live-load terminal commits the
 replacement; a failed, rejected or stopped load keeps the previous draft and
 recovery state. Caption reconciliation refuses any value not identified by the
 bound old catalog, even when that text appears in the new catalog under another
-code. The normal document-version default is selected by the `Normal` code and
+code; the reviewed bundled method caption `Langsung` maps by its stable
+`AUDIT_METHODS_01` code to the synced caption (`Secara langsung`) when that code
+is active. The normal document-version default is selected by the `Normal` code and
 the purpose default by the `COMPLIANCE` code, not by server order. Catalog
 expiry is compared timezone-aware: a `ValidTo` ending in `Z` is UTC, an
 explicit offset is kept, and a naive stamp is read as Coretax server-local
@@ -789,9 +807,12 @@ reviewed default captions. Catalog-aware validation and payload mapping use the
 active catalog captions while retaining the structural code maps. A live-load
 or posting refusal for an unmapped reference code reports that the local
 catalog is behind and tells the operator to run **Sync Data Coretax** first.
+Payload mapping also resolves the reviewed bundled method caption `Langsung` by
+its stable `AUDIT_METHODS_01` code when the active catalog renamed that code;
+unknown method text still refuses with the fixed `mapping` reason.
 After a live-load mapping refusal, **Sync Data Coretax** is available as the
-read-only recovery action; after a successful refresh the operator runs
-**Muat Data Live Coretax** again.
+read-only recovery action; a successful refresh automatically reloads the live
+form.
 The exact
 live method and technique type names remain unverified until authorized manual
 acceptance; only the reviewed codes `AUDIT_METHODS_01/02` and

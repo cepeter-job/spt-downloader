@@ -259,6 +259,8 @@ Tindakan ini menulis ke Coretax dan tidak dapat dibatalkan otomatis. Lanjutkan?<
   <string id="audit_program.loaded_live">Data Program Pemeriksaan dimuat dari Coretax.</string>
   <string id="audit_program.sync_loading">Memperbarui daftar referensi Program Pemeriksaan dari Coretax.</string>
   <string id="audit_program.sync_complete">Daftar referensi Program Pemeriksaan diperbarui dari Coretax.</string>
+  <string id="audit_program.sync_reload_loading">Memuat ulang data Program Pemeriksaan dari Coretax setelah pembaruan daftar referensi.</string>
+  <string id="audit_program.sync_reloaded">Daftar referensi Program Pemeriksaan diperbarui dan data dimuat ulang dari Coretax.</string>
   <string id="audit_program.sync_stopping">Menghentikan pembaruan daftar referensi Program Pemeriksaan.</string>
   <string id="audit_program.discard">Buang perubahan draf yang belum disimpan?</string>
   <string id="audit_program.error.case">Pilih kembali kasus dari daftar Coretax.</string>
