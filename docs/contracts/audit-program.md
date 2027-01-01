@@ -834,7 +834,11 @@ staged load, read-only catalog recovery, private Lampiran consent, and the
 do-not-reupload message after an uncertain upload.
 
 The desktop editor saves local JSON drafts and posts through **Posting KKP ke
-Coretax** after explicit confirmation. Synthetic tests cover form-load and
+Coretax** after explicit confirmation. In Qt, **Simpan Draft Lokal** validates
+the draft, writes it atomically to `audit-program.json` in the local AppData
+`SPTDownloader` workspace without asking for a file name or path, and shows the
+`Simpan Draft Berhasil` popup. **Simpan Template** still asks for a JSON file
+destination. Legacy Tk keeps its file picker. Synthetic tests cover form-load and
 routing validation, payload construction and mapping refusals, seven-tab
 section layout, linked Pos-pos/Program Uraian rows, readable Pos SPT and
 borrow-document catalog choices, removed bulk/CSV/separate-Detail-tab controls,

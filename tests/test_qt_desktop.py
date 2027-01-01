@@ -2712,15 +2712,26 @@ def test_qt_audit_detail_and_borrow_rows_round_trip_in_local_files(loaded_qt_aud
     draft = dialog._snapshot()
     assert draft.documents_to_borrow == (document,)
 
-    draft_path, template_path = tmp_path / 'draft.json', tmp_path / 'template.json'
-    choices = iter((draft_path.with_suffix(''), template_path))
-    monkeypatch.setattr(QFileDialog, 'getSaveFileName', lambda *args: (str(next(choices)), ''))
+    draft_path = tmp_path / 'audit-program.json'
+    template_path = tmp_path / 'template.json'
+    save_calls = []
+
+    def save_dialog(*args):
+        save_calls.append(args)
+        return str(template_path), ''
+
+    monkeypatch.setattr(QFileDialog, 'getSaveFileName', save_dialog)
     dialog.buttons['save'].click()
+    assert save_calls == []
+    assert dialog.prompt is not None
+    assert dialog.prompt.text() == 'Simpan Draft Berhasil'
+    dialog.prompt.button(QMessageBox.StandardButton.Ok).click()
     saved = load_draft(draft_path, catalog=controller.catalog)
     assert saved.case_url == draft.case_url
     assert saved.detail_rows == (detail,)
     assert saved.documents_to_borrow == (document,)
     dialog.buttons['template'].click()
+    assert len(save_calls) == 1
     assert load_template(template_path, catalog=controller.catalog) == saved
 
     dialog._tables['document'].selectRow(0)
@@ -2735,6 +2746,32 @@ def test_qt_audit_detail_and_borrow_rows_round_trip_in_local_files(loaded_qt_aud
     assert not dialog.buttons['post'].isEnabled()
     assert not dialog.buttons['upload_attachment'].isEnabled()
     assert len(controller.starts) == 1
+
+
+def test_qt_audit_local_draft_saves_to_workspace_without_file_dialog(
+        loaded_qt_audit, tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QFileDialog, QMessageBox
+
+    from spt_desktop.audit_program import load_draft
+    from spt_desktop.ui_copy import copy_text
+
+    dialog, controller = loaded_qt_audit
+
+    def unexpected(*args, **kwargs):
+        pytest.fail('Simpan Draft Lokal opened a file dialog')
+
+    monkeypatch.setattr(QFileDialog, 'getSaveFileName', unexpected)
+    draft = dialog._snapshot()
+    dialog.buttons['save'].click()
+
+    saved_path = dialog.workspace / 'audit-program.json'
+    assert saved_path == tmp_path / 'audit-program.json'
+    assert load_draft(saved_path, catalog=controller.catalog) == draft
+    assert dialog.status.text() == copy_text('audit_program.saved')
+    assert dialog.prompt is not None
+    assert dialog.prompt.windowTitle() == copy_text('audit_program.save_local')
+    assert dialog.prompt.text() == 'Simpan Draft Berhasil'
+    dialog.prompt.button(QMessageBox.StandardButton.Ok).click()
 
 
 @pytest.fixture

@@ -22,6 +22,7 @@ from .audit_program_catalog import AuditCatalogError
 from .audit_program_review import post_confirmation_text, upload_confirmation_text
 from .audit_program_state import AuditProgramEditorState, Phase
 from .kkp_plan import preview_digest
+from .paths import workspace_root
 from .qt_audit_forms import AuditFormDialog, AuditUploadForm, add_field, combo, set_choices
 from .qt_interactions import RowPickerDialog, _TableModel, _table
 from .qt_workspace import action_button, plain_label
@@ -30,6 +31,7 @@ from .ui_copy import copy_text
 
 _PLAN = ('working_paper', 'return_type', 'position')
 _URA = ('objective', 'method', 'technique', 'procedure', 'assignee')
+_LOCAL_DRAFT_FILE = 'audit-program.json'
 _STOP_TEXT = {
     Phase.LOADING: 'audit_program.stopping', Phase.POSTING: 'audit_program.post_stopping',
     Phase.SYNCING: 'audit_program.sync_stopping', Phase.UPLOADING: 'audit_program.upload_stopping',
@@ -41,7 +43,7 @@ _ERRORS = frozenset({
 
 
 class _AuditLayout:
-    def __init__(self, parent, scope, catalog_loader, resolve_case, start, stop):
+    def __init__(self, parent, scope, catalog_loader, resolve_case, start, stop, *, workspace=None):
         super().__init__(parent)
         self.setWindowTitle(copy_text('tools.audit_program'))
         self.resize(1060, 720)
@@ -49,6 +51,7 @@ class _AuditLayout:
         self._catalog = self._draft_catalog = catalog_loader()
         self.scope = scope
         self._resolve_case, self._start, self._stop = resolve_case, start, stop
+        self.workspace = Path(workspace) if workspace is not None else workspace_root()
         self._state = AuditProgramEditorState()
         self._provenance = None
         self._staged = None
@@ -476,23 +479,29 @@ class _AuditLocalDraft:
         try:
             if template:
                 validate_template(draft, catalog=catalog)
+                path, _ = QFileDialog.getSaveFileName(
+                    self, copy_text('audit_program.save_template'),
+                    'audit-program-template.json', copy_text('audit_program.filetype') + ' (*.json)')
+                if not path:
+                    return
+                if not Path(path).suffix:
+                    path += '.json'
+                save_template(Path(path), draft, catalog=catalog)
             else:
                 validate_draft(draft, catalog=catalog)
-            title = 'audit_program.save_template' if template else 'audit_program.save_local'
-            default = 'audit-program-template.json' if template else 'audit-program.json'
-            path, _ = QFileDialog.getSaveFileName(
-                self, copy_text(title), default, copy_text('audit_program.filetype') + ' (*.json)')
-            if not path:
-                return
-            if not Path(path).suffix:
-                path += '.json'
-            save = save_template if template else save_draft
-            save(Path(path), draft, catalog=catalog)
+                self.workspace.mkdir(parents=True, exist_ok=True)
+                save_draft(self.workspace / _LOCAL_DRAFT_FILE, draft, catalog=catalog)
         except (OSError, ValueError) as error:
             self._set_error(error, 'audit_program.error.save')
             return
         self._baseline = draft
         self.status.setText(copy_text('audit_program.template_saved' if template else 'audit_program.saved'))
+        if not template:
+            prompt = self.prompt = QMessageBox(
+                QMessageBox.Icon.Information, copy_text('audit_program.save_local'),
+                copy_text('audit_program.save_success_popup'), QMessageBox.StandardButton.Ok, self)
+            prompt.finished.connect(self._dismiss_prompt)
+            prompt.open()
 
     def _load_template(self):
         if not self._state.action_allowed('load_template'):
