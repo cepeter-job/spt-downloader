@@ -5,7 +5,7 @@
   "baseline_revision": "7a99d64c420e1a9b544e183d732929d385321eb3",
   "threshold_lines": 200,
   "policy": "Existing long units are grandfathered by exact file::kind::qualified-name key with their baseline multiplicity in count (number of long definitions sharing that qualified name) and the maximum observed lines for provenance. A candidate fails tests/test_length_ratchet.py when a key has more long definitions than the baseline count: a new long function, method or class, including a second long definition with a grandfathered qualified name, is blocked. Growth of an existing grandfathered definition keeps the same key/count and is allowed (whole-unit grandfathering, like the C901 per-file baseline). Fewer current definitions than the baseline count are stale (a unit shrunk under threshold, was renamed/removed, or fewer duplicates remain); stale keys are not failures, and stale-baseline cleanup is separate follow-up work. Regenerate this baseline only from committed bytes with reviewed approval; never hand-edit it to admit a new long unit.",
-  "unit_count": 42,
+  "unit_count": 35,
   "units": {
     "coretax.py::function::_main": {
       "count": 1,
@@ -95,18 +95,6 @@
       "count": 1,
       "lines": 1465
     },
-    "spt_desktop/app.py::class::App": {
-      "count": 1,
-      "lines": 2126
-    },
-    "spt_desktop/app.py::function::App.selection_dialog": {
-      "count": 1,
-      "lines": 289
-    },
-    "spt_desktop/app.py::function::App.settings": {
-      "count": 1,
-      "lines": 256
-    },
     "spt_desktop/controller.py::class::JobController": {
       "count": 1,
       "lines": 410
@@ -119,25 +107,9 @@
       "count": 1,
       "lines": 222
     },
-    "spt_desktop/kkp_window.py::class::KkpWindow": {
-      "count": 1,
-      "lines": 732
-    },
-    "spt_desktop/kkp_window.py::function::KkpWindow.__init__": {
-      "count": 1,
-      "lines": 213
-    },
     "spt_desktop/run_metadata.py::class::_Parser": {
       "count": 1,
       "lines": 210
-    },
-    "spt_desktop/ui_views.py::class::MainView": {
-      "count": 1,
-      "lines": 466
-    },
-    "spt_gui.py::function::self_test": {
-      "count": 1,
-      "lines": 285
     },
     "tests/l1d_observer_fixture.py::class::Fixture": {
       "count": 1,

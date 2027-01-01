@@ -5,7 +5,6 @@ import importlib.util
 import json
 from pathlib import Path
 import threading
-import tkinter as tk
 import pytest
 
 
@@ -35,44 +34,8 @@ def test_stale_malformed_and_false_success_events_are_rejected():
     assert parse(json.dumps(event),'job')==event
 
 
-def test_simple_window_controls_and_partial_progress_are_real_tkinter(tmp_path):
-    app=module('app')
-    root=tk.Tk();root.withdraw()
-    try:
-        class SyntheticController:
-            active=False
-            operation='export'
-            job_id=None
-            def start(self,*args, detail_source='dom'):
-                self.active=True;self.job_id='synthetic-view-job';return self.job_id
-            def poll(self):return self.active
-            def close(self):self.active=False
-        ctl=SyntheticController()
-        window=app.App(root,tmp_path,controller=ctl)
-        root.update_idletasks()
-        assert window.npwp.get()==''
-        assert not window.start_button.instate(['disabled'])
-        assert window.stop_button.instate(['disabled'])
-        assert window.open_button.instate(['disabled'])
-        window.npwp.set('0000000000000001');window.year.set('2025');window.start()
-        window.on_event({'job_id':ctl.job_id,'type':'progress','stage':'details','percent':42,'message':'Synthetic progress'})
-        root.update_idletasks()
-        assert window.percent.get()=='42%'
-        assert int(window.bar['value'])==42
-        ctl.active=False
-        window.on_event({'job_id':ctl.job_id,'type':'terminal','status':'PARTIAL','percent':99,'output':None,'message':'Synthetic PARTIAL'})
-        root.update_idletasks()
-        assert window.percent.get()=='99%'
-        assert window.open_button.instate(['disabled'])
-    finally:
-        root.destroy()
-        del window
-        import gc
-        gc.collect()  # Tk variable destruction belongs to this UI test thread.
-
-
 def test_settings_preferences_never_accept_password_fields(tmp_path):
-    app=module('app')
+    app=module('desktop_preferences')
     app.save_preferences(tmp_path,{'browser':'msedge','headless':True,'login_origin':'https://satu.intranet.pajak.go.id','identifier':'SYNTHETIC_ACCOUNT','password':'SYNTHETIC_SECRET','token':'SYNTHETIC_TOKEN'})
     text=(tmp_path/'preferences.json').read_text()
     assert 'SYNTHETIC_SECRET' not in text and 'SYNTHETIC_TOKEN' not in text
@@ -81,7 +44,7 @@ def test_settings_preferences_never_accept_password_fields(tmp_path):
 
 
 def test_storage_folder_persists_and_can_reset_to_downloads(tmp_path):
-    app = module('app')
+    app = module('desktop_preferences')
     paths = module('paths')
     private = tmp_path / 'workspace'
     destination = tmp_path / 'Output folder'
@@ -152,7 +115,7 @@ def controlled_worker(tmp_path,monkeypatch,request):
     destination = tmp_path / 'Custom storage' if custom else downloads
     final=destination/'SYNTHETIC_RESULT';final.mkdir(parents=True)
     if custom:
-        module('app').save_preferences(workspace, {'storage_folder': str(destination)})
+        module('desktop_preferences').save_preferences(workspace, {'storage_folder': str(destination)})
     (final/'resume.xlsx').write_bytes(b'SYNTHETIC TRANSPORT FIXTURE ONLY, NOT AN EXCEL EXPORT')
     monkeypatch.setattr(controller,'downloads_folder',lambda:downloads)
     monkeypatch.setattr(controller,'ensure_runtime',lambda *a:Path(sys.executable))
@@ -232,7 +195,7 @@ def test_custom_storage_root_stays_with_the_authorized_job(controlled_worker):
     assert packet['storage_folder']['path'] == str(destination)
     assert packet['storage_folder']['identities']
     assert str(destination) not in state['argv']
-    module('app').save_preferences(ctl.root, {'storage_folder': ''})
+    module('desktop_preferences').save_preferences(ctl.root, {'storage_folder': ''})
     child.returncode = 0
     finish_controller(ctl)
     assert events[-1]['status'] == 'COMPLETE'

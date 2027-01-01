@@ -32,14 +32,14 @@ def test_invalid_cli_mode_is_rejected_as_a_choice(mode, capsys):
     {'detail_source': 'json-hybrid'}, {'detail_source': True},
     {'detail_source': 1}, {'detail_source': None}, {'detail_source': {}}])
 def test_legacy_or_invalid_saved_mode_defaults_to_json_hybrid(tmp_path, saved):
-    from spt_desktop.app import load_preferences
+    from spt_desktop.desktop_preferences import load_preferences
     (tmp_path / 'preferences.json').write_text(json.dumps(saved), encoding='utf-8')
     assert load_preferences(tmp_path).get('detail_source') == 'json-first'
 
 
 @pytest.mark.parametrize('mode', ['dom', 'json-first'])
 def test_saved_mode_round_trip_preserves_nonsecret_preferences(tmp_path, mode):
-    from spt_desktop.app import DEFAULTS, load_preferences, save_preferences
+    from spt_desktop.desktop_preferences import DEFAULTS, load_preferences, save_preferences
     expected = {**DEFAULTS, 'browser': 'chrome', 'headless': False,
                 'identifier': 'SYNTHETIC ACCOUNT', 'detail_source': mode}
     save_preferences(tmp_path, expected)
@@ -49,7 +49,7 @@ def test_saved_mode_round_trip_preserves_nonsecret_preferences(tmp_path, mode):
 
 @pytest.mark.parametrize('mode', ['JSON-FIRST', 'json-hybrid', '', True, 1, None, {}])
 def test_invalid_new_mode_does_not_replace_saved_preferences(tmp_path, mode):
-    from spt_desktop.app import DEFAULTS, save_preferences
+    from spt_desktop.desktop_preferences import DEFAULTS, save_preferences
     previous = {**DEFAULTS, 'detail_source': 'dom'}
     save_preferences(tmp_path, previous)
     original = (tmp_path / 'preferences.json').read_bytes()

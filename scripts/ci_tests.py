@@ -46,7 +46,6 @@ PORTABLE_FILES = frozenset({
 })
 WINDOWS_TESTS = frozenset({
     'tests/test_ci_python_cache.py::test_real_windows_cold_install_and_tar_restore_reuse_the_exact_python',
-    'tests/test_desktop_gui.py::test_simple_window_controls_and_partial_progress_are_real_tkinter',
 })
 
 
@@ -66,7 +65,6 @@ def workload_for(nodeid):
 # continue to use the stable hash partition.
 _TIMED_SHARD_ONE = frozenset({
     'tests/test_corporate_template_layout.py::test_binding_stage_preserves_reference_geometry_and_approved_styles',
-    'tests/test_desktop_dialog_layout.py::test_selection_reflow_preserves_data_and_owned_resources',
     'tests/test_native_panel_readiness.py::test_native_observer_retries_stale_post_click_binding[PPh Pasal 21/26]',
     'tests/test_masa_json_observer.py::test_all_masa_tabs_bind_real_requests_without_reading_tax_values[direct-PPN]',
 })
@@ -79,7 +77,6 @@ _TIMED_FOUR_SHARD_TARGETS = {
     "tests/test_financial_discovery.py::test_financial_link_outside_the_detail_content_is_not_downloaded": 2,
     "tests/test_financial_discovery.py::test_financial_text_does_not_bind_an_unrecognized_file_table[<thead><tr><th>Other document</th></tr></thead>]": 2,
     "tests/test_mpn_detail_readiness_browser.py::test_detail_grid_failure_keeps_partial_and_one_inspected_action[missing-json-first]": 2,
-    "tests/test_desktop_dialog_layout.py::test_selection_reflow_preserves_data_and_owned_resources": 2,
     "tests/test_ppn_json_build_budget.py::test_ppn_main_build_budget_is_bounded_and_scope_specific[ppn-main-ceiling]": 2,
     "tests/test_mpn_capture_browser.py::test_inspected_detail_action_has_a_bounded_dispatch_budget_without_repeating[5500-False-close]": 2,
     "tests/test_mpn_capture_browser.py::test_inspected_detail_action_has_a_bounded_dispatch_budget_without_repeating[5500-False-open]": 2,

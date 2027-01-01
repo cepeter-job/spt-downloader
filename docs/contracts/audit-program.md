@@ -641,12 +641,6 @@ A mismatch refuses the receipt, clears any previous write authorization, and
 shows the period mismatch. To switch cases, close the editor and change the
 selection in the main workspace.
 
-In legacy Tk, **Pilih Wajib Pajak** shows cases from the Coretax **Kasus Saya** picker whose
-workflow step is exactly `Create Audit Program`. Confirming a case uses its
-`AggregateIdentifier` in `/case-management/id-ID/case-routing/{case}` and
-starts the read-only live load. The case link is read-only, and opening a local
-template preserves the editor's selected case.
-
 The editor button **Muat Data Live Coretax** replaces the former **Buka Kasus
 di Coretax** action. It starts the owned `audit_program` worker with the
 operator's saved browser and the **jalankan proses sedot di background**
@@ -671,9 +665,8 @@ block. The Simpan payload builder refuses a draft whose working-paper selection
 differs from the loaded record's own non-empty selection, so the posted selection
 is always the verified source selection. Before
 a successful live load commits, every action button and the section navigator
-are disabled; **Muat Data Live Coretax** remains available (also **Pilih Wajib
-Pajak** in Tk, and **Hentikan
-Proses** while a job is active). This includes **Simpan Template**, **Load
+are disabled; **Muat Data Live Coretax** remains available (and
+**Hentikan Proses** while a job is active). This includes **Simpan Template**, **Load
 Template**, **Sync Data Coretax**, all position, description
 and borrow-document row buttons, **Unggah Lampiran**, **Hapus Lampiran**,
 **Simpan Draft Lokal**, and **Posting KKP ke Coretax**. The sole exception is a live-load mapping

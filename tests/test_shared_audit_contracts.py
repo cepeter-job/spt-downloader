@@ -58,7 +58,7 @@ def test_presentation_vocabularies_stay_aligned():
     from coretax_browser import _INVENTORY_MONTHS
     from coretax_corporate_projection_l10c import L10C_HEADERS
     from coretax_masa_json import _MONTHS
-    from spt_desktop.app import _SELECTION_MONTHS
+    from spt_desktop.inventory_ranking import _SELECTION_MONTHS
     from spt_desktop.kkp_ews import _GROUP_ROUTES
     from spt_desktop.kkp_plan import MONTHS, TAXES
 

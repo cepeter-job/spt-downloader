@@ -1,6 +1,5 @@
 """Guard broad desktop text extraction without running the live GUI or worker."""
 
-import ast
 from pathlib import Path
 from string import Formatter
 
@@ -12,7 +11,6 @@ from spt_desktop.ui_text_schema import COUNT_PARAMETERS, DISPLAY_PARAMETERS
 from spt_desktop.ui_text_xml import CATALOG_FILE, load_strings
 
 ROOT = Path(__file__).resolve().parent.parent
-GUI_SOURCES = ('spt_desktop/app.py', 'spt_desktop/ui_views.py', 'spt_gui.py')
 
 
 def test_desktop_ui_strings_cover_settings_and_cleanup():
@@ -40,8 +38,9 @@ def test_cleanup_confirmation_uses_validated_templates_without_frozen_prose():
 
 
 def test_cli_only_detail_source_has_specific_settings_message(tmp_path):
-    from spt_desktop.app import (UnsupportedDesktopDetailSourceError,
-                                 _settings_validation_message, save_preferences)
+    from spt_desktop.desktop_preferences import (
+        UnsupportedDesktopDetailSourceError, _settings_validation_message, save_preferences,
+    )
     destination = tmp_path / 'no-write'
     with pytest.raises(UnsupportedDesktopDetailSourceError, match='CLI SPT Badan') as rejected:
         save_preferences(destination, {'detail_source': 'json-only'})
@@ -52,7 +51,7 @@ def test_cli_only_detail_source_has_specific_settings_message(tmp_path):
 
 
 def test_other_settings_validation_errors_keep_existing_generic_message():
-    from spt_desktop.app import _settings_validation_message
+    from spt_desktop.desktop_preferences import _settings_validation_message
     assert _settings_validation_message(ValueError('invalid keep_jobs')) == (
         load_strings()['settings.dialog.body.periksa.akun.password.dan.jumlah']
     )
@@ -61,7 +60,7 @@ def test_other_settings_validation_errors_keep_existing_generic_message():
 def test_language_warning_uses_xml_value_not_worker_prose(monkeypatch, tmp_path):
     import json
     from spt_desktop import ui_copy
-    from spt_desktop.app import _event_display_message
+    from spt_desktop.event_display import event_display_message as _event_display_message
     from spt_desktop.controller import parse_event
 
     key = 'download.blocked.coretax_language'
@@ -145,42 +144,6 @@ def test_all_static_ui_references_exist_and_removal_is_blocked(tmp_path):
     with pytest.raises(ValueError, match='missing referenced IDs'):
         generate(source=source, target=output)
     assert not output.exists()
-
-
-def test_tk_widgets_dialog_titles_and_prompts_have_no_static_literal_text():
-    """Prevent subsequent UI features bypassing the developer-owned catalog."""
-    visible_widgets = {
-        'ttk.Label', 'ttk.Button', 'ttk.Checkbutton', 'ttk.LabelFrame',
-        'ttk.Radiobutton', 'tk.Label', 'tk.Button', 'tk.Checkbutton',
-    }
-    for relative in GUI_SOURCES:
-        source = (ROOT / relative).read_text(encoding='utf-8')
-        tree = ast.parse(source, filename=relative)
-        for node in ast.walk(tree):
-            if not isinstance(node, ast.Call):
-                continue
-            name = ast.unparse(node.func)
-            if name.startswith('messagebox.'):
-                for argument in node.args[:2]:
-                    assert not isinstance(argument, (ast.Constant, ast.JoinedStr)), (
-                        relative, node.lineno, name
-                    )
-            if name in visible_widgets:
-                for argument in node.keywords:
-                    if argument.arg == 'text':
-                        assert not isinstance(argument.value, (ast.Constant, ast.JoinedStr)), (
-                            relative, node.lineno, name
-                        )
-            if name.endswith('.title') and node.args:
-                assert not isinstance(node.args[0], (ast.Constant, ast.JoinedStr)), (
-                    relative, node.lineno, name
-                )
-            if name.endswith('.heading'):
-                for argument in node.keywords:
-                    if argument.arg == 'text':
-                        assert not isinstance(argument.value, (ast.Constant, ast.JoinedStr)), (
-                            relative, node.lineno, name
-                        )
 
 
 @pytest.mark.parametrize('key', [

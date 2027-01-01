@@ -1,11 +1,11 @@
 <a id="panduan-pengembangan-uiux-spt-downloader"></a>
 # SPT Downloader UI/UX development guide
 
-**Owner decision, 12 October 2026:** use design **B**, keep **Tkinter/ttk**, and prioritize understandable process and results before adding features. Interface language should feel like guidance from a coworker, not a machine log or technical document.
+**Owner decision, 12 October 2026:** use design **B** with **PySide6 Qt Widgets**, and prioritize understandable process and results before adding features. Interface language should feel like guidance from a coworker, not a machine log or technical document.
 
 For existing features, remaining open boundaries and per-commit evidence, use the
 [21 October UI/UX baseline](baseline-2026-10-21.md). This page holds design direction
-and the Tkinter mapping; interaction patterns, copy and checklists live on their
+and the Qt Widgets mapping; interaction patterns, copy and checklists live on their
 own pages. Old snapshots and reports remain history, not approval to rebuild
 features or restore footers that were removed.
 
@@ -16,7 +16,7 @@ features or restore footers that were removed.
 | --- | --- |
 | Determine existing features and next work | [Active baseline 21 October 2026](baseline-2026-10-21.md) |
 | Review dialog results and performance | [Phase 2](../superpowers/reports/2026-10-20-ui-b-phase2-evidence.md) and [PR #58: numbers and measurement limits](../superpowers/reports/2026-10-21-phase2-performance-evidence.md) |
-| Trace the stage-1 design rationale | [Historical B-TK-1 spec](../superpowers/specs/2026-10-13-magicpath-b-tkinter-design.md); reconcile with the active baseline first |
+| Trace the stage-1 design rationale | Historical snapshots remain under `docs/superpowers`; reconcile with the active baseline first |
 | Write titles, buttons, hints or failure messages | [Interface language](bahasa-antarmuka.md) |
 | Add screens or change process and results | [Screen and status patterns](pola-dan-status.md) |
 | Prepare a new feature, PR review and testing | [Feature checklist and template](checklist-fitur.md) |
@@ -28,7 +28,7 @@ This guide complements [AGENTS.md](../../AGENTS.md), [architecture](../arsitektu
 
 B is a single work screen, not a wizard that adds pages. The main window has an action column with **Download SPT** and a direct button for every tool, beside an information/progress column. No NPWP or tax year field is shown on the main window. **Download SPT** opens a scope dialog that asks for and validates NPWP and tax year before the download starts. After the inventory is found, a dialog explicitly asks for SPT selections before details are fetched. A replacement dialog appears if needed before publication. The stage, NPWP/year summary, progress and results stay easy to find in the information/progress column.
 
-Settings remains a separate dialog in the Tkinter implementation. Selection and replacement use the existing native dialogs. Login, CAPTCHA and additional verification still happen in the application-owned browser. Do not imitate the portal login form inside the application.
+Settings remains a separate Qt dialog. Selection and replacement use the existing native dialogs. Login, CAPTCHA and additional verification still happen in the application-owned browser. Do not imitate the portal login form inside the application.
 
 On wide windows, the action column sits on the left and information/progress on the right. When space narrows, stack the action column above the information/progress column. Do not hide the active NPWP/year, shrink text so everything fits, or add navigation just to imitate a web dashboard. Use vertical scrolling if needed.
 
@@ -61,23 +61,23 @@ Always fix a mockup that violates these contracts, rather than changing guards
 to fit the mockup. A 99% figure, old success events, PDF metadata or a dialog
 closure must not be interpreted as new success/consent.
 
-<a id="4-cara-memetakan-desain-ke-tkinterttk"></a>
-## 4. How to map the design to Tkinter/ttk
+<a id="4-cara-memetakan-desain-ke-qt-widgets"></a>
+## 4. How to map the design to Qt Widgets
 
-Use `ttk.Entry`, readonly `ttk.Combobox`, `ttk.Checkbutton`, `ttk.Button`, `ttk.Progressbar`, `ttk.Treeview` with scrollbars, and `Toplevel`. Keep the native Windows title bar. Do not draw the whole interface on a Canvas just to match screenshots. A Canvas may be a viewport for a frame containing native widgets.
+Use Qt Widgets: `QLineEdit`, `QComboBox`, `QCheckBox`, `QPushButton`, `QProgressBar`, `QTableView`/`QListWidget` with scroll areas, and `QDialog`. Keep the native Windows title bar. Do not draw the whole interface with a custom painted canvas just to match screenshots.
 
-Group repeated patterns, rather than creating an abstraction for every label. B-TK-1 separates presentation state, text catalog, style/layout and view responsibilities. In slice 1, `spt_desktop/ui_state.py`, `ui_copy.py`, `ui_theme.py`, and `ui_views.py` were added. Those modules do not mean all next-stage patterns/statuses are done. Keep `App(root, workspace, controller=None)` and the controller consent API. Do not change the worker allowlist just to add GUI text.
+Group repeated patterns, rather than creating an abstraction for every label. Presentation state, text catalog and view responsibilities stay separated in `spt_desktop/ui_state.py`, `ui_copy.py`, `qt_workspace.py`, `qt_interactions.py`, and `qt_app.py`. Keep the `QtWorkspaceApp` controller consent API. Do not change the worker allowlist just to add GUI text.
 
 The text catalog uses stable IDs such as `download.complete.title`, not the text itself as the key. Named placeholders, for example `{processed}`, `{total}`, and `{verified}`, are checked before formatting. Avoid concatenating sentence fragments. An unknown value is not zero. If an event provides no detailed cause, use a safe generic message rather than guessing from the exception.
 
-Keep using `after()` and the existing event flow. Do not add wait loops, sleeps, workbook parsing or browser processes to callbacks. The baseline 100 ms polling and 128-event queue are not a reason to re-render the whole screen on every event. Consent uses private messages; record lists are not moved to stdout. References: [baseline controller](https://github.com/cepeter-job/spt-downloader/blob/ecbd9878aa732a379ba94ef848764f9815445003/spt_desktop/controller.py), [Tkinter 3.14](https://docs.python.org/3.14/library/tkinter.html#threading-model).
+Keep using `QTimer` and the existing event flow. Do not add wait loops, sleeps, workbook parsing or browser processes to callbacks. The baseline 100 ms polling and 128-event queue are not a reason to re-render the whole screen on every event. Consent uses private messages; record lists are not moved to stdout. Reference: [controller](../spt_desktop/controller.py).
 
 <a id="5-fondasi-visual"></a>
 ## 5. Visual foundation
 
 | Element | Design B reference |
 | --- | --- |
-| Windows typography | Segoe UI or Tk named fonts. Do not bundle fonts from design assets. |
+| Windows typography | Segoe UI or the active Qt system font. Do not bundle fonts from design assets. |
 | Design sizes | Title 24/32, subtitle 18/26, body 14/22, note 12/18; point/DIP mapping is tested. |
 | Spacing | 4, 8, 12, 16, 24, 32 DIP. |
 | Controls | Target 40–44 DIP, following native font height and padding. |
@@ -92,9 +92,9 @@ Visual targets: body text at least 4.5:1, large text and relevant components/foc
 <a id="6-sumber-desain-dan-pengelolaan-revisi"></a>
 ## 6. Design source and revision management
 
-[MagicPath B](https://designs.magicpath.ai/v1/warmly-meadow-4315), component `460285747178659840` revision `460301118992445440`, is the visual structure reference. A/C are comparison archives. That B prototype does not yet include the latest selection/replacement and still has old sentences about all periods/PDFs; use the B-TK-1 corrections, do not downgrade product behavior to match it.
+[MagicPath B](https://designs.magicpath.ai/v1/warmly-meadow-4315), component `460285747178659840` revision `460301118992445440`, is the visual structure reference. A/C are comparison archives. That B prototype does not yet include the latest selection/replacement and still has old sentences about all periods/PDFs; use the reviewed contract corrections, do not downgrade product behavior to match it.
 
-Figma/Penpot is optional, not a requirement to continue work. The B-copy-2 package and 36 mockups are historical references that need alignment for the latest screens. SVG is not a replacement for component instances or bindings; a successful prototype build is not proof the Tkinter application is tested.
+Figma/Penpot is optional, not a requirement to continue work. The B-copy-2 package and 36 mockups are historical references that need alignment for the latest screens. SVG is not a replacement for component instances or bindings; a successful prototype build is not proof the Qt application is tested.
 
 Owner-locked text, `app.bugreport` and the prohibition on restoring `app.credit` follow the [language guide](bahasa-antarmuka.md#teks-khusus-yang-tidak-diganti). General style rules do not remove words that were requested and test-contracted.
 

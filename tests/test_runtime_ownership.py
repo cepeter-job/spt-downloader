@@ -223,26 +223,28 @@ def test_native_cache_rejects_protected_dacl(tmp_path):
 
 @pytest.mark.skipif(sys.platform != 'win32', reason='Windows GUI startup')
 def test_startup_normalization_runs_after_lock_and_before_app(monkeypatch, tmp_path):
-    import spt_gui
+    import spt_qt
 
     seen = []
 
-    class Root:
-        def withdraw(self):
-            pass
-
-        def deiconify(self):
-            seen.append('show')
-
-        def mainloop(self):
+    class Application:
+        def exec(self):
             seen.append('loop')
-
-        def destroy(self):
-            pass
+            return 0
 
     class Controller:
+        active = False
+
+    class Window:
+        def __init__(self, *args, **kwargs):
+            seen.append('app')
+            self.controller = Controller()
+
+        def show_fitted(self):
+            seen.append('show')
+
         def close(self):
-            pass
+            seen.append('close')
 
     @contextmanager
     def lock(path):
@@ -257,26 +259,27 @@ def test_startup_normalization_runs_after_lock_and_before_app(monkeypatch, tmp_p
         seen.append('normalize')
         return 2
 
-    def app(root, workspace, *, design_b):
-        assert workspace == tmp_path
-        assert design_b is True
-        seen.append('app')
-        return type('App', (), {'controller': Controller()})()
+    def session(*args):
+        seen.append('session')
+        return nullcontext()
 
-    monkeypatch.setattr(spt_gui.tk, 'Tk', Root)
-    monkeypatch.setattr(spt_gui, 'workspace_root', lambda: tmp_path)
-    monkeypatch.setattr(spt_gui, 'InstanceLock', lock)
-    monkeypatch.setattr(spt_gui, 'normalize_cache_ownership', normalize)
-    monkeypatch.setattr(spt_gui, 'App', app)
-    assert spt_gui._run_gui() == 0
-    assert seen == ['lock', 'normalize', 'app', 'show', 'loop', 'unlock']
+    monkeypatch.setattr(spt_qt, 'QApplication', lambda args: Application())
+    monkeypatch.setattr(spt_qt, 'normalize_process_owner', lambda: seen.append('owner'))
+    monkeypatch.setattr(spt_qt.diagnostics, 'default_root', lambda: tmp_path)
+    monkeypatch.setattr(spt_qt.diagnostics, 'session', session)
+    monkeypatch.setattr(spt_qt, 'workspace_root', lambda: tmp_path)
+    monkeypatch.setattr(spt_qt, 'InstanceLock', lock)
+    monkeypatch.setattr(spt_qt, 'normalize_cache_ownership', normalize)
+    monkeypatch.setattr(spt_qt, 'QtWorkspaceApp', Window)
+    assert spt_qt.main([]) == 0
+    assert seen == ['owner', 'session', 'lock', 'normalize', 'app', 'show', 'loop', 'close', 'unlock']
 
 
 @pytest.mark.skipif(sys.platform != 'win32', reason='Windows GUI startup')
 @pytest.mark.parametrize('error_type, suffix', [(PermissionError, ''),
     (ownership.CacheDirectoryOwnerError, '.directory'), (ownership.CacheSharingError, '.sharing')])
 def test_startup_ownership_failure_does_not_open_app(monkeypatch, tmp_path, error_type, suffix):
-    import spt_gui
+    import spt_qt
 
     messages = []
     events = []
@@ -287,25 +290,21 @@ def test_startup_ownership_failure_does_not_open_app(monkeypatch, tmp_path, erro
     def refuse_app(*args):
         pytest.fail('App must not start when ownership check fails')
 
-    monkeypatch.setattr(spt_gui.tk, 'Tk', lambda: SimpleNamespace(withdraw=lambda: None,
-                                                                  destroy=lambda: None))
-    monkeypatch.setattr(spt_gui, 'workspace_root', lambda: tmp_path)
-    monkeypatch.setattr(spt_gui, 'InstanceLock', lambda path: nullcontext())
-    monkeypatch.setattr(spt_gui, 'normalize_cache_ownership', denied)
-    monkeypatch.setattr(spt_gui, 'App', refuse_app)
-    monkeypatch.setattr(spt_gui.messagebox, 'showerror', lambda *args, **kwargs: messages.append(args))
-    monkeypatch.setattr(spt_gui.diagnostics, 'record', lambda event, **fields: events.append((event, fields)))
-    assert spt_gui._run_gui() == 1
+    monkeypatch.setattr(spt_qt, 'normalize_cache_ownership', denied)
+    monkeypatch.setattr(spt_qt, 'QtWorkspaceApp', refuse_app)
+    monkeypatch.setattr(spt_qt.QMessageBox, 'critical', lambda *args, **kwargs: messages.append(args) or 1)
+    monkeypatch.setattr(spt_qt.diagnostics, 'record', lambda event, **fields: events.append((event, fields)))
+    assert spt_qt._run_gui(SimpleNamespace(exec=lambda: pytest.fail('Ownership failure opened the app')), tmp_path) == 1
     assert len(messages) == 1
-    assert messages[0][1] == spt_gui.copy_text('bootstrap.dialog.body.runtime.ownership' + suffix)
+    assert messages[0][2] == spt_qt.copy_text('bootstrap.dialog.body.runtime.ownership' + suffix)
     assert events[0][0] == 'runtime.cache_ownership'
     assert events[0][1]['status'] == 'ERROR'
 
 
 @pytest.mark.skipif(sys.platform != 'win32', reason='Windows GUI startup')
 @pytest.mark.parametrize('fail', [False, True])
-def test_default_owner_runs_before_diagnostic_session(monkeypatch, fail):
-    import spt_gui
+def test_default_owner_runs_before_diagnostic_session(monkeypatch, tmp_path, fail):
+    import spt_qt
 
     seen = []
 
@@ -319,14 +318,19 @@ def test_default_owner_runs_before_diagnostic_session(monkeypatch, fail):
         seen.append('session')
         yield
 
-    monkeypatch.setattr(spt_gui, 'normalize_process_owner', owner)
-    monkeypatch.setattr(spt_gui.diagnostics, 'default_root', lambda: None)
-    monkeypatch.setattr(spt_gui.diagnostics, 'session', session)
-    monkeypatch.setattr(spt_gui, '_run_gui', lambda: seen.append('gui') or 0)
-    monkeypatch.setattr(spt_gui.tk, 'Tk', lambda: SimpleNamespace(withdraw=lambda: None,
-                                                                  destroy=lambda: None))
-    monkeypatch.setattr(spt_gui.messagebox, 'showerror', lambda *args, **kwargs: seen.append('error'))
-    assert spt_gui.main([]) == int(fail)
+    class Application:
+        def exec(self):
+            return 0
+
+    monkeypatch.setattr(spt_qt, 'QApplication', lambda args: Application())
+    monkeypatch.setattr(spt_qt, 'normalize_process_owner', owner)
+    monkeypatch.setattr(spt_qt.diagnostics, 'default_root', lambda: None)
+    monkeypatch.setattr(spt_qt.diagnostics, 'session', session)
+    monkeypatch.setattr(spt_qt, 'workspace_root', lambda: tmp_path)
+    monkeypatch.setattr(spt_qt, 'InstanceLock', lambda path: nullcontext())
+    monkeypatch.setattr(spt_qt, '_run_gui', lambda application, workspace: seen.append('gui') or 0)
+    monkeypatch.setattr(spt_qt.QMessageBox, 'critical', lambda *args, **kwargs: seen.append('error') or 1)
+    assert spt_qt.main([]) == int(fail)
     assert seen == (['owner', 'error'] if fail else ['owner', 'session', 'gui'])
 
 
