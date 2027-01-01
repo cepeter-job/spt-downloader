@@ -2767,8 +2767,7 @@ def test_workspace_qss_is_scoped_to_domain_rules():
             'QPushButton:pressed {',
             'QPushButton:disabled, QWidget#workspaceShell QComboBox:disabled {',
             'background: #edf0f4; color: #536173; border-color: #c5ced9;',
-            'QLineEdit {',
-            'QWidget#workspaceShell QListWidget {',
+            'selection-background-color: #d6e5f6; selection-color: #132238;',
     ):
         assert removed not in qss
     for kept in (
