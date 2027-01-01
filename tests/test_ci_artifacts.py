@@ -3,6 +3,7 @@ import importlib.util
 import hashlib
 import json
 from pathlib import Path
+import sys
 
 import pytest
 from spt_desktop.runtime import WORKER_FILES, python_version
@@ -573,6 +574,26 @@ def test_native_sbom_records_observed_bytes_and_worker_delivery_scope(
     assert 'not vulnerability-audited' in properties['spt:native_audit_coverage']
     assert 'PRIVATE' not in json.dumps(data)
     module.validate_sbom(data, build_info=identity, executable_digest='e' * 64)
+
+
+def test_native_inventory_skips_zero_byte_package_markers(monkeypatch):
+    module = delivery_module('ci_sbom')
+    assert module._native_item('qt_material/resources/logo/__init__.py', b'') is None
+
+    class SyntheticPEFile:
+        class PEFormatError(Exception):
+            pass
+
+        @staticmethod
+        def PE(**_kwargs):
+            raise SyntheticPEFile.PEFormatError('synthetic non-PE bytes')
+
+    # pefile belongs to the Windows build lock; tests run without it.
+    monkeypatch.setitem(sys.modules, 'pefile', SyntheticPEFile)
+    item = module._native_item('PySide6/Qt6Core.dll', b'MZ synthetic bytes')
+    assert item['path'] == 'PySide6/Qt6Core.dll'
+    assert item['size_bytes'] == len(b'MZ synthetic bytes')
+    assert item['sha256'] == hashlib.sha256(b'MZ synthetic bytes').hexdigest()
 
 
 @pytest.mark.parametrize('tk_name,accepted', [

@@ -223,10 +223,42 @@ def validate_sbom(data, *, build_info, executable_digest, frontend=None):
         raise ValueError('Distribution SBOM lacks its required native and worker inventory.')
 
 
+def _native_item(name, content):
+    """Inventory one extracted archive entry, or None when it carries no bytes.
+
+    PyInstaller's Windows CArchive marks every extracted data file as a binary
+    entry (``os.access(X_OK)`` is always true there), so a zero-byte package
+    marker shipped as data reaches this inventory. It has no bytes to record;
+    a required binary truncated to zero bytes still fails the
+    required-principal validation because it drops out of the inventory.
+    """
+    if not content:
+        return None
+    import pefile
+
+    item = {'path': _native_path(name), 'sha256': hashlib.sha256(content).hexdigest(),
+            'size_bytes': len(content)}
+    try:
+        pe = pefile.PE(data=content, fast_load=True)
+        try:
+            pe.parse_data_directories(directories=[pefile.DIRECTORY_ENTRY['IMAGE_DIRECTORY_ENTRY_RESOURCE']])
+            fixed = getattr(pe, 'VS_FIXEDFILEINFO', [])
+            if fixed:
+                info = fixed[0]
+                item['file_version'] = '.'.join(str(value) for value in (
+                    info.FileVersionMS >> 16, info.FileVersionMS & 0xffff,
+                    info.FileVersionLS >> 16, info.FileVersionLS & 0xffff))
+        finally:
+            pe.close()
+    except pefile.PEFormatError:
+        # Unknown version stays explicit; the actual bytes still have a hash.
+        pass
+    return item
+
+
 def native_inventory(executable):
     # These packages already belong to the hash-locked build environment. This
     # parses the CArchive/PE bytes; it never loads a DLL or starts the executable.
-    import pefile
     from PyInstaller.archive.readers import CArchiveReader
 
     archive = CArchiveReader(str(executable))
@@ -234,25 +266,9 @@ def native_inventory(executable):
     for name, entry in sorted(archive.toc.items()):
         if entry[-1] != 'b':
             continue
-        content = archive.extract(name)
-        item = {'path': _native_path(name), 'sha256': hashlib.sha256(content).hexdigest(),
-                'size_bytes': len(content)}
-        try:
-            pe = pefile.PE(data=content, fast_load=True)
-            try:
-                pe.parse_data_directories(directories=[pefile.DIRECTORY_ENTRY['IMAGE_DIRECTORY_ENTRY_RESOURCE']])
-                fixed = getattr(pe, 'VS_FIXEDFILEINFO', [])
-                if fixed:
-                    info = fixed[0]
-                    item['file_version'] = '.'.join(str(value) for value in (
-                        info.FileVersionMS >> 16, info.FileVersionMS & 0xffff,
-                        info.FileVersionLS >> 16, info.FileVersionLS & 0xffff))
-            finally:
-                pe.close()
-        except pefile.PEFormatError:
-            # Unknown version stays explicit; the actual bytes still have a hash.
-            pass
-        result.append(item)
+        item = _native_item(name, archive.extract(name))
+        if item is not None:
+            result.append(item)
     return result
 
 
