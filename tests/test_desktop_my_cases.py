@@ -180,6 +180,196 @@ def test_collect_admits_valid_pages_before_enrichment_and_blocks_bad_pages():
     assert result == {"partial": True, "rows": []}
 
 
+def _partial_records(monkeypatch):
+    cases = importlib.import_module("spt_desktop.my_cases")
+    records = []
+    monkeypatch.setattr(
+        cases.diagnostics, "record", lambda event, **fields: records.append((event, fields)))
+    return cases, records
+
+
+def test_short_page_records_bounded_partial_diagnostic(monkeypatch):
+    cases, records = _partial_records(monkeypatch)
+
+    result = cases.collect_my_cases(lambda _: (9, [_source_row()]), lambda: None)
+
+    assert result == {"partial": True, "rows": [[
+        "0000000000001234", "Synthetic Taxpayer", "", "TEST-001", "Synthetic step"]]}
+    assert records == [("my_cases.list_partial", {
+        "level": "WARNING", "operation": "my_cases", "my_cases_selection": "list",
+        "my_cases_partial_reason": "total_mismatch", "my_cases_total": 9,
+        "my_cases_admitted": 1, "my_cases_rows": 1, "my_cases_pages": 1,
+        "my_cases_years_incomplete": False})]
+
+
+def test_duplicate_row_records_fixed_reason_and_no_rows(monkeypatch):
+    cases, records = _partial_records(monkeypatch)
+    duplicate = _source_row()
+
+    result = cases.collect_my_cases(lambda _: (2, [duplicate, duplicate]), lambda: None)
+
+    assert result == {"partial": True, "rows": []}
+    assert records == [("my_cases.list_partial", {
+        "level": "WARNING", "operation": "my_cases", "my_cases_selection": "list",
+        "my_cases_partial_reason": "duplicate_row", "my_cases_total": 2,
+        "my_cases_admitted": 1, "my_cases_rows": 0, "my_cases_pages": 1,
+        "my_cases_years_incomplete": False})]
+
+
+def test_audit_picker_partial_diagnostic_keeps_selection_enum(monkeypatch):
+    cases, records = _partial_records(monkeypatch)
+
+    result = cases.collect_my_cases(
+        lambda _: (2, [_source_row()]), lambda: None, selection="audit_program")
+
+    assert result == {"partial": True, "rows": []}
+    assert records[0][1]["my_cases_selection"] == "audit_program"
+    assert records[0][1]["my_cases_partial_reason"] == "total_mismatch"
+
+
+def test_incomplete_years_record_years_incomplete_reason(monkeypatch):
+    cases, records = _partial_records(monkeypatch)
+
+    def enrich(rows, _cancel):
+        for row in rows:
+            row["_case_tax_year"] = "2025"
+        return False
+
+    result = cases.collect_my_cases(lambda _: (1, [_source_row()]), lambda: None, enrich)
+
+    assert result["partial"] is True
+    assert records == [("my_cases.list_partial", {
+        "level": "WARNING", "operation": "my_cases", "my_cases_selection": "list",
+        "my_cases_partial_reason": "years_incomplete", "my_cases_total": 1,
+        "my_cases_admitted": 1, "my_cases_rows": 1, "my_cases_pages": 1,
+        "my_cases_years_incomplete": True})]
+
+
+def test_complete_case_list_records_no_partial_diagnostic(monkeypatch):
+    cases, records = _partial_records(monkeypatch)
+
+    result = cases.collect_my_cases(lambda _: (1, [_source_row()]), lambda: None)
+
+    assert result["partial"] is False
+    assert records == []
+
+
+def test_short_page_with_empty_continuation_reconciles_complete(monkeypatch):
+    cases, records = _partial_records(monkeypatch)
+    rows = [_source_row(f"TEST-{i:03d}") for i in range(8)]
+    probed = []
+
+    def probe_page(first):
+        probed.append(first)
+        return 10, []
+
+    result = cases.collect_my_cases(
+        lambda first: (10, rows) if first == 0 else pytest.fail("unexpected read"),
+        lambda: None, probe_page=probe_page)
+
+    assert result["partial"] is False
+    assert [row[3] for row in result["rows"]] == [f"TEST-{i:03d}" for i in range(8)]
+    assert probed == [8]
+    assert records == []
+
+
+@pytest.mark.parametrize(("probe_reply", "reason"), [
+    ((10, [_source_row("TEST-099")]), "total_mismatch"),
+    ((20, []), "total_changed"),
+])
+def test_unverified_continuation_keeps_partial_with_fixed_reason(
+        monkeypatch, probe_reply, reason):
+    cases, records = _partial_records(monkeypatch)
+    rows = [_source_row(f"TEST-{i:03d}") for i in range(8)]
+
+    result = cases.collect_my_cases(
+        lambda first: (10, rows) if first == 0 else pytest.fail("unexpected read"),
+        lambda: None, probe_page=lambda first: probe_reply)
+
+    assert result["partial"] is True
+    assert len(result["rows"]) == 8
+    assert records == [("my_cases.list_partial", {
+        "level": "WARNING", "operation": "my_cases", "my_cases_selection": "list",
+        "my_cases_partial_reason": reason, "my_cases_total": 10,
+        "my_cases_admitted": 8, "my_cases_rows": 8, "my_cases_pages": 2,
+        "my_cases_years_incomplete": False})]
+
+
+def test_failed_continuation_probe_keeps_verified_rows_partial(monkeypatch):
+    cases, records = _partial_records(monkeypatch)
+    rows = [_source_row(f"TEST-{i:03d}") for i in range(8)]
+
+    def probe_page(first):
+        raise cases._ContinuationError("Case list continuation failed")
+
+    result = cases.collect_my_cases(
+        lambda first: (10, rows) if first == 0 else pytest.fail("unexpected read"),
+        lambda: None, probe_page=probe_page)
+
+    assert result["partial"] is True
+    assert len(result["rows"]) == 8
+    assert records[0][1]["my_cases_partial_reason"] == "total_mismatch"
+
+
+def test_document_change_during_continuation_probe_is_not_swallowed():
+    cases = importlib.import_module("spt_desktop.my_cases")
+    rows = [_source_row(f"TEST-{i:03d}") for i in range(8)]
+
+    def probe_page(first):
+        raise cases.MyCasesError("Case list document or request changed")
+
+    with pytest.raises(cases.MyCasesError, match="document"):
+        cases.collect_my_cases(
+            lambda first: (10, rows) if first == 0 else pytest.fail("unexpected read"),
+            lambda: None, probe_page=probe_page)
+
+
+def test_full_page_exactly_matching_the_total_records_no_partial_diagnostic(monkeypatch):
+    cases, records = _partial_records(monkeypatch)
+
+    result = cases.collect_my_cases(
+        lambda _: (10, [_source_row(f"TEST-{i:03d}") for i in range(10)]), lambda: None)
+
+    assert result["partial"] is False
+    assert len(result["rows"]) == 10
+    assert records == []
+
+
+def test_exhausted_page_limit_records_page_limit_reason(monkeypatch):
+    cases, records = _partial_records(monkeypatch)
+    monkeypatch.setattr(cases, "MY_CASE_PAGE_LIMIT", 2)
+
+    def read_page(first):
+        return 25, [_source_row(f"TEST-{i:03d}") for i in range(first, first + 10)]
+
+    result = cases.collect_my_cases(read_page, lambda: None)
+
+    assert result["partial"] is True
+    assert len(result["rows"]) == 20
+    assert records == [("my_cases.list_partial", {
+        "level": "WARNING", "operation": "my_cases", "my_cases_selection": "list",
+        "my_cases_partial_reason": "page_limit", "my_cases_total": 25,
+        "my_cases_admitted": 20, "my_cases_rows": 20, "my_cases_pages": 2,
+        "my_cases_years_incomplete": False})]
+
+
+def test_changed_total_records_total_changed_reason(monkeypatch):
+    cases, records = _partial_records(monkeypatch)
+    pages = {
+        0: (25, [_source_row(f"TEST-{i:03d}") for i in range(10)]),
+        10: (26, [_source_row(f"TEST-{i:03d}") for i in range(10, 20)]),
+    }
+
+    result = cases.collect_my_cases(lambda first: pages[first], lambda: None)
+
+    assert result["partial"] is True
+    assert records == [("my_cases.list_partial", {
+        "level": "WARNING", "operation": "my_cases", "my_cases_selection": "list",
+        "my_cases_partial_reason": "total_changed", "my_cases_total": 25,
+        "my_cases_admitted": 10, "my_cases_rows": 10, "my_cases_pages": 2,
+        "my_cases_years_incomplete": False})]
+
+
 def test_processing_period_code_projects_year_and_skips_absent_forms():
     cases = importlib.import_module("spt_desktop.my_cases")
 
@@ -529,6 +719,87 @@ def test_refresh_clicks_grid_refresh_and_keeps_same_url_navigation(browser, tran
     assert result == {"partial": False, "rows": [[
         "0000000000001234", "Synthetic Taxpayer", "2025", "TEST-001", "Synthetic step"]]}
     assert seen == [(cases._filtered_body(0), "59954048.wnma+0b/0=")]
+
+
+def _run_live_short_continuation(browser, monkeypatch, continuation):
+    cases, records = _partial_records(monkeypatch)
+    seen = []
+    rows = [_source_row(f"TEST-{i:03d}") for i in range(8)]
+    with isolated_context(browser) as context:
+        context.add_cookies([{"url": cases.CORETAX_ORIGIN, "name": "synthetic_session",
+                              "value": "owned", "httpOnly": True, "secure": True}])
+        page = context.new_page()
+
+        def serve(route):
+            request = route.request
+            if request.url == cases._PAGE_URL:
+                route.fulfill(content_type="text/html", body="""
+                    <csm-my-cases-list-grid>
+                      <button type="button"><span class="pi pi-refresh"></span></button>
+                    </csm-my-cases-list-grid>
+                    <script>
+                    sessionStorage.setItem('cats-angular-clientuser:synthetic',
+                        JSON.stringify({token_type: 'Bearer', access_token: 'synthetic'}));
+                    document.querySelector('button').onclick = () => {
+                        fetch('/casemanagement/api/caselist/mycases', {
+                            method: 'POST',
+                            headers: {'Content-Type': 'application/json',
+                                      'X-Correlation-Id': 'synthetic'},
+                            body: JSON.stringify({First: 0, Rows: 10, SortField: '', SortOrder: 1,
+                                                  Filters: [], LanguageId: 'id-ID'}),
+                        }).catch(() => {});
+                    };
+                    </script>
+                """)
+            elif request.url == cases._PROCESSING_LIST_URL:
+                body = request.post_data_json
+                data = json.dumps({"Items": [
+                    {"Key": "synthetic",
+                     "Value": json.dumps({"FormData": json.dumps(
+                         {"TaxType": "ICT_RCIT", "TaxPeriodCode": "01122025"})})},
+                ]})
+                route.fulfill(json={"IsSuccessful": True, "Payload": {
+                    "TotalRecords": 1,
+                    "Data": [{"ProcessingRequestIdentifier": "synthetic-pr",
+                              "CaseAggregateIdentifier": body["CaseIdentifier"], "Data": data}],
+                }})
+            elif request.url == cases._LIST_URL:
+                body = request.post_data_json
+                seen.append(body["First"])
+                if body["First"] == 0:
+                    route.fulfill(json={"IsSuccessful": True, "Payload": {
+                        "Data": rows, "TotalRecords": 10}})
+                elif continuation == "empty":
+                    route.fulfill(json={"IsSuccessful": True, "Payload": {
+                        "Data": [], "TotalRecords": 10}})
+                else:
+                    route.fulfill(status=200, content_type="application/json",
+                                  body='{"IsSuccessful": true, "Payload": {"Data": [')
+            else:
+                route.abort()
+
+        context.route("**/*", serve)
+        result = cases._read_live(page, lambda: None)
+    return seen, result, records
+
+
+@pytest.mark.parametrize(("continuation", "partial", "records"), [
+    ("empty", False, []),
+    ("truncated", True, [("my_cases.list_partial", {
+        "level": "WARNING", "operation": "my_cases", "my_cases_selection": "list",
+        "my_cases_partial_reason": "total_mismatch", "my_cases_total": 10,
+        "my_cases_admitted": 8, "my_cases_rows": 8, "my_cases_pages": 2,
+        "my_cases_years_incomplete": False})]),
+])
+def test_read_live_short_filtered_page_continuation(
+        browser, monkeypatch, continuation, partial, records):
+    seen, result, actual_records = _run_live_short_continuation(
+        browser, monkeypatch, continuation)
+
+    assert seen == [0, 8]
+    assert result["partial"] is partial
+    assert [row[3] for row in result["rows"]] == [f"TEST-{i:03d}" for i in range(8)]
+    assert actual_records == records
 
 
 def test_refresh_refuses_same_url_reload_before_document_pin(browser):

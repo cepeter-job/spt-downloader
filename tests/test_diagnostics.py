@@ -183,6 +183,38 @@ def test_audit_program_refusal_reason_enum_matches_raised_reasons():
     assert reasons == set(diagnostics().ENUMS['audit_program_refusal_reason'])
 
 
+def test_my_cases_partial_diagnostic_keeps_only_counts_and_fixed_enums(tmp_path):
+    d = diagnostics()
+    private = 'SYNTHETIC_PRIVATE_CASE_VALUE'
+    with d.session(tmp_path, 'worker') as log:
+        d.record('my_cases.list_partial', level='WARNING', operation='my_cases',
+                 my_cases_selection='audit_program', my_cases_partial_reason='total_mismatch',
+                 my_cases_total=9, my_cases_admitted=8, my_cases_rows=8, my_cases_pages=1,
+                 my_cases_years_incomplete=False, case_number=private, npwp=private)
+        d.record('my_cases.list_partial', level='WARNING', operation='my_cases',
+                 my_cases_selection=private, my_cases_partial_reason=private,
+                 my_cases_total=10_000_001, my_cases_admitted=-1, my_cases_rows=private,
+                 my_cases_pages=True, my_cases_years_incomplete='yes')
+        d.record('my_cases.list_partial', level='WARNING',
+                 my_cases_total=2, my_cases_rows=1)
+        assert log.flush()
+    reviewed, unreviewed, unversioned = [
+        row for row in records(tmp_path) if row['event'] == 'my_cases.list_partial']
+    assert reviewed['my_cases_selection'] == 'audit_program'
+    assert reviewed['my_cases_partial_reason'] == 'total_mismatch'
+    assert reviewed['my_cases_total'] == 9
+    assert reviewed['my_cases_admitted'] == 8
+    assert reviewed['my_cases_rows'] == 8
+    assert reviewed['my_cases_pages'] == 1
+    assert reviewed['my_cases_years_incomplete'] is False
+    assert 'case_number' not in reviewed and 'npwp' not in reviewed
+    fields = {name for name in unreviewed if name.startswith('my_cases_')}
+    assert fields <= {'my_cases_total', 'my_cases_pages'}
+    assert unversioned['my_cases_total'] == 2
+    assert unversioned['my_cases_rows'] == 1
+    assert private not in json.dumps(records(tmp_path))
+
+
 def test_kkp_inventory_diagnostics_keep_counts_and_fixed_column_names(tmp_path):
     d = diagnostics()
     private = 'SYNTHETIC_PRIVATE_ROW_ID'
