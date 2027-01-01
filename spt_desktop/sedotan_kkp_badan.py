@@ -6,7 +6,7 @@ import re
 from coretax_template_cells import _parse_percent_rate
 
 from spt_desktop.sedotan_kkp_projection import (
-    _blocks, _bound_induk, _date, _form, _formula_blank, _get, _id, _numbered, _put, _value, write_table,
+    _blocks, _bound_induk_layout, _date, _form, _formula_blank, _get, _id, _numbered, _put, _value, write_table,
 )
 
 _CREDIT = ('No. bukti', 'Tanggal', 'Jenis pajak', 'DPP', 'Kredit PPh',
@@ -337,7 +337,7 @@ def _review_badan_calculations(target):
 def populate_badan(output, annual, year, review):
     target = output['Badan']
     row_shift = 44 if review else 0
-    induk = _bound_induk(annual, 'PPh Badan')
+    induk, value_rows = _bound_induk_layout(annual, 'PPh Badan')
     credit, asset, debt = (_form(annual, name) for name in ('L3', 'L9', 'L11-B'))
     credits, base = _credits(credit)
     _account_values(output['Akun'], _form(annual, 'L1-D'), 38 if review else 0)
@@ -350,7 +350,7 @@ def populate_badan(output, annual, year, review):
         _review_badan_inputs(target)
         _review_account_formulas(output['Akun'])
         _review_badan_calculations(target)
-    for row, source in {17: 17, 18: 18, 19: 19, 20: 21, 21: 22, 22: 23, 23: 24, 24: 26, 26: 14}.items():
+    for row, source in (value_rows or {}).items():
         _put(target[f'D{row + row_shift}'], _value(induk, f'B{source}'))
     cost_rows = _matching_rows(debt, 'Biaya Pinjaman Yang Tidak Dapat Diperhitungkan', 'E')
     finance_cost = _value(debt, f'E{cost_rows[0] + 2}') if len(cost_rows) == 1 else None
