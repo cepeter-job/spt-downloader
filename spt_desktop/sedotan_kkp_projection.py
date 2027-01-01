@@ -148,7 +148,7 @@ def _induk_label_text(value):
         return None
     text = re.sub(r'^[0-9]+(?:\.[a-z])?\.\s*', '', value.strip())
     text = text.removesuffix(' / Tidak / Ya').strip()
-    return re.sub(r'\s*\*\s*$', '', text)
+    return text.removesuffix('*').rstrip()
 
 
 def _induk_labels_match(sheet, family, layout, value_rows):
