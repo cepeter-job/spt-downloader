@@ -10,7 +10,7 @@ from support.support_financial_publication import CHANGED_PDF
 from support.support_financial_publication import legacy_export, physical_bytes
 
 
-@pytest.mark.parametrize('format_name', ['forms', 'legacy'])
+@pytest.mark.parametrize('format_name', ['forms'])
 @pytest.mark.parametrize('mutation', ['missing', 'hash'])
 def test_legacy_migration_verifies_unselected_old_complete_pdf(tmp_path, format_name, mutation):
     downloads = tmp_path / 'Downloads'
@@ -32,7 +32,7 @@ def test_legacy_migration_verifies_unselected_old_complete_pdf(tmp_path, format_
     assert physical_bytes(old) == before
 
 
-@pytest.mark.parametrize('format_name', ['forms', 'legacy'])
+@pytest.mark.parametrize('format_name', ['forms'])
 @pytest.mark.parametrize('mutation', ['missing-sheet', 'wrong-amendment'])
 def test_legacy_migration_resume_binds_first_physical_form_of_the_right_model(tmp_path, format_name, mutation):
     downloads = tmp_path / 'Downloads'

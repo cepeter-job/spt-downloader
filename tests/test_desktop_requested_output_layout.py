@@ -285,20 +285,18 @@ def test_resume_auto_overwrite_refuses_foreign_scope_without_new_period_writes(t
     assert resume_path.read_bytes() == foreign and not (final / FEBRUARY).exists()
 
 
-def test_legacy_administrative_spt_workbooks_remain_scope_checked_during_upgrade(tmp_path):
+def test_retired_combined_workbook_without_proof_is_refused(tmp_path):
     final = publish_first_period(tmp_path)
-    legacy = selected_run(2)
+    retired = selected_run(2)
     filename = JANUARY
     back = posixpath.relpath('resume.xlsx', str(PurePosixPath(filename).parent))
-    exporter.export_workbook(legacy, final / filename, resume_file=back)
+    exporter.export_workbook(retired, final / filename, resume_file=back)
     workbook = load_workbook(final / filename)
-    assert ADMIN.issubset(workbook.sheetnames), 'Explicit legacy fixture has lost its administrative proof'
+    assert ADMIN.issubset(workbook.sheetnames), 'Retired fixture lost its administrative sheets'
+    assert exporter.read_workbook_proof(workbook) is None
     workbook.close()
     original = (final / filename).read_bytes()
     run, source = second_period_source(tmp_path)
-    snapshot = output.existing_outputs(run, tmp_path / 'Downloads')
-    assert snapshot['files'] == ['resume.xlsx']
-    second = output.publish_workbooks(run, source, tmp_path / 'Downloads', 'legacy-new-period',
-                                      overwrite=False, expected_outputs=snapshot)
-    assert second == final and (final / filename).read_bytes() == original
-    coretax.verify_outputs(run, final, allow_extra=True)
+    with pytest.raises(ValueError, match='proof|scope'):
+        output.existing_outputs(run, tmp_path / 'Downloads')
+    assert (final / filename).read_bytes() == original

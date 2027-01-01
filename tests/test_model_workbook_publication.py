@@ -90,7 +90,7 @@ def test_existing_filename_cannot_authorize_changed_literal_model_or_period(tmp_
     assert physical_bytes(final) == before
 
 
-@pytest.mark.parametrize('format_name', ['forms', 'legacy'])
+@pytest.mark.parametrize('format_name', ['forms'])
 def test_old_combined_outputs_are_preserved_and_new_layout_uses_a_new_folder(tmp_path, format_name):
     downloads = tmp_path / 'Downloads'
     run, old = legacy_export(downloads, format_name=format_name)
@@ -112,7 +112,7 @@ def test_old_combined_outputs_are_preserved_and_new_layout_uses_a_new_folder(tmp
     coretax.verify_outputs(run, final)
 
 
-@pytest.mark.parametrize('format_name', ['forms', 'legacy'])
+@pytest.mark.parametrize('format_name', ['forms'])
 def test_old_layout_migration_does_not_ignore_wrong_taxpayer_scope(tmp_path, format_name):
     downloads = tmp_path / 'Downloads'
     run, old = legacy_export(downloads, format_name=format_name)

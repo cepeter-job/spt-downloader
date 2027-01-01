@@ -118,25 +118,19 @@ def test_duplicate_private_capture_cannot_hide_across_tax_folders(tmp_path):
 
 
 @pytest.mark.parametrize('in_place', [False, True])
-def test_legacy_offline_reexport_reads_old_paths_then_writes_named_paths(tmp_path, in_place):
+def test_retired_offline_reexport_refuses_missing_layout(tmp_path, in_place):
     source = tmp_path / 'legacy'
     run = captured_run(source, tax='PPh Pasal 21/26', ordinal=3)
     legacy_export(run, source)
     old = {name: (source / name).read_bytes() for name in run['output_json']}
-    before = deepcopy(run['records'])
-    expected = named_bytes(run, source, 'SPT PPh 21')
     target = source if in_place else tmp_path / 'new'
-    assert coretax.main(['--from-json', str(source / 'run.json'), '--output', str(target),
-                         '--detail-source', 'json-first']) == 0
-    saved = json.loads((target / 'run.json').read_text(encoding='utf-8'))
-    assert saved.get('json_output_layout') == LAYOUT and saved['records'] == before
-    assert saved['output_json'] == list(expected)
-    assert all((target / name).read_bytes() == data for name, data in expected.items())
+    with pytest.raises((RuntimeError, ValueError)):
+        coretax.main(['--from-json', str(source / 'run.json'), '--output', str(target),
+                      '--detail-source', 'json-first'])
     assert all((source / name).read_bytes() == data for name, data in old.items())
-    coretax.verify_outputs(saved, target)
 
 
-@pytest.mark.parametrize('location', ['legacy', 'named'])
+@pytest.mark.parametrize('location', ['named'])
 @pytest.mark.parametrize('which', ['manifest', 'body'])
 def test_changed_selected_evidence_in_either_layout_blocks_replacement(tmp_path, location, which):
     source = tmp_path / 'source'
@@ -157,7 +151,7 @@ def test_changed_selected_evidence_in_either_layout_blocks_replacement(tmp_path,
     assert {p.relative_to(final).as_posix(): p.read_bytes() for p in final.rglob('*.xlsx')} == before
 
 
-@pytest.mark.parametrize('location', ['legacy', 'named'])
+@pytest.mark.parametrize('location', ['named'])
 def test_case_alias_in_either_selected_layout_is_refused(tmp_path, location):
     source = tmp_path / 'source'
     run = captured_run(source)
@@ -174,32 +168,11 @@ def test_case_alias_in_either_selected_layout_is_refused(tmp_path, location):
     assert not (destination / 'resume.xlsx').exists()
 
 
-def test_missing_layout_keeps_legacy_reader_and_declaration_contract(tmp_path):
+def test_missing_layout_is_refused_at_published_boundary(tmp_path):
     source = tmp_path / 'legacy'
     run = captured_run(source)
     legacy_export(run, source)
-    assert verified_json_names(run) == list(run['output_json'])
-    assert all(Path(n).parts[1] == '0001' for n in run['output_json'])
-    final = output.publish_workbooks(run, source, tmp_path / 'Downloads', 'old-reader')
-    coretax.verify_outputs(run, final)
-
-
-def test_desktop_legacy_to_named_overwrite_preserves_both_evidence_sets(tmp_path):
-    source = tmp_path / 'private'
-    run = captured_run(source, tax='PPh Unifikasi', ordinal=4)
-    legacy_export(run, source)
-    downloads = tmp_path / 'Downloads'
-    final = output.publish_workbooks(run, source, downloads, 'legacy')
-    old = {name: (final / name).read_bytes() for name in run['output_json']}
-    before = deepcopy(run['records'])
-    expected = named_bytes(run, source, 'SPT PPh Unifikasi')
-    coretax.save_output(run, source, json_source=source)
-    assert run.get('json_output_layout') == LAYOUT
-    snapshot = output.existing_outputs(run, downloads)
-    assert set(snapshot['json']) == set(old)
-    migrated = output.publish_workbooks(run, source, downloads, 'named', overwrite=True,
-                                        expected_outputs=snapshot)
-    assert migrated == final and run['records'] == before
-    assert {p.relative_to(final).as_posix(): p.read_bytes()
-            for p in (final / 'json').rglob('*.json')} == {**old, **expected}
-    coretax.verify_outputs(run, final)
+    with pytest.raises(JsonSafetyError):
+        verified_json_names(run)
+    with pytest.raises((RuntimeError, ValueError)):
+        output.publish_workbooks(run, source, tmp_path / 'Downloads', 'old-reader')

@@ -4507,12 +4507,21 @@ _JSON_TAX_FOLDERS = {'PPh Badan': 'PPh Badan', 'PPh Pasal 21/26': 'SPT PPh 21',
 
 
 def _json_output_layout(run):
+    # None marks unpublished private custody (returns/ source paths).
+    # Published boundaries require the stamped layout via
+    # _require_json_output_layout; pre-stamp legacy ordinal layouts refuse there.
     if 'json_output_layout' not in run:
-        return None  # Existing published jobs retain the original ordinal layout.
+        return None
     layout = run['json_output_layout']
     if not isinstance(layout, str) or layout != JSON_OUTPUT_LAYOUT:
         raise JsonSafetyError('Unsupported JSON output layout')
     return layout
+
+
+def _require_json_output_layout(run):
+    if run.get('json_output_layout') != JSON_OUTPUT_LAYOUT:
+        raise JsonSafetyError('Unsupported JSON output layout')
+    return JSON_OUTPUT_LAYOUT
 
 
 def _published_json_path(name, record, layout):
@@ -4544,6 +4553,9 @@ def checkpoint_bodies(folder, capture, record, scope, *, published=False,
     def hold(guard, directory):
         guard.include({parent: _ordinary_directory(parent)
                        for parent in reversed([directory, *directory.parents])})
+
+    if published and output_layout != JSON_OUTPUT_LAYOUT:
+        raise JsonSafetyError('Unsupported JSON output layout')
 
     def read(guard, name, maximum):
         if check_cancel:
@@ -4731,6 +4743,7 @@ def json_output_names(run):
 
 
 def verified_json_names(run):
+    _require_json_output_layout(run)
     expected = json_output_names(run)
     if run.get('output_json', [] if not expected else None) != expected:
         raise JsonSafetyError('JSON output declaration differs from selected captures')
@@ -4798,14 +4811,12 @@ def verify_existing_json(run, folder):
     A destination can contain only some selected attempts. Missing new files
     are allowed; every existing selected file must match its declared bytes.
     """
+    _require_json_output_layout(run)
     entries = _json_output_entries(run)  # Validate the declared source layout first.
     if not entries:
         return
-    legacy = {key: value for key, value in run.items() if key != 'json_output_layout'}
-    # A migration must not hide changed selected evidence left at its old path.
-    variants = (legacy, {**legacy, 'json_output_layout': JSON_OUTPUT_LAYOUT})
-    selected = {item['relative_path']: item for variant in variants
-                for _, _, items in _json_output_entries(variant) for item in items}
+    selected = {item['relative_path']: item
+                for _, _, items in entries for item in items}
     root = Path(folder).absolute()
     if '..' in root.parts:
         raise JsonSafetyError('Unsafe JSON evidence destination')

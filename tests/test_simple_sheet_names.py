@@ -213,7 +213,7 @@ def test_legacy_administrative_writer_reserves_its_index_and_audit_names(tmp_pat
         workbook.close()
 
 
-def test_pre_change_forms_only_v1_workbook_remains_verifiable(tmp_path):
+def test_retired_prefixed_sheet_names_are_refused(tmp_path):
     run = form_run(amendments=True)
     path = tmp_path / 'SPT_Badan.xlsx'
     exporter.export_workbook(run, path, include_administration=False)
@@ -223,18 +223,13 @@ def test_pre_change_forms_only_v1_workbook_remains_verifiable(tmp_path):
                      '002.01 Pembetulan 2 Induk', '002.02 Pembetulan 2 L-IA']
         for sheet, name in zip(workbook.worksheets, old_names):
             sheet.title = name
-        proof = json.loads(workbook.properties.identifier)
-        proof['version'] = 1
-        workbook.properties.identifier = json.dumps(proof, ensure_ascii=False, sort_keys=True)
         workbook.save(path)
     finally:
         workbook.close()
     workbook = load_workbook(path)
     try:
-        proof = exporter.read_workbook_proof(workbook)
-        assert workbook.sheetnames == old_names
-        assert proof['npwp'] == '0000000000000001' and proof['year'] == 2025
-        assert [record['meta']['Model SPT'] for record in proof['records']] == ['Normal', 'Pembetulan 2']
+        with pytest.raises(ValueError, match='proof|sheet'):
+            exporter.read_workbook_proof(workbook)
     finally:
         workbook.close()
 

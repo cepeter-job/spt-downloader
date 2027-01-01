@@ -560,13 +560,7 @@ def _read_indexed_return(path, index, scope, npwp, year, key, highest, budget):
 
 
 def _consolidation_workbook(folder, name, record):
-    path = folder / name
-    try:
-        path.lstat()
-    except FileNotFoundError:
-        legacy = workbook_groups({'records': [record]}, legacy=True)
-        return folder / next(iter(legacy))
-    return path
+    return folder / name
 
 
 def _read_consolidation_return(stack, path, expected_record, scope, budget, digest):

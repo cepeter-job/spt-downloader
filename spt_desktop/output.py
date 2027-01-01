@@ -276,7 +276,7 @@ def _mpn_identity(run):
     return ('mpn', (('MPN', str(run['year']), ''),))
 
 
-def _group_identities(groups, *, legacy=False):
+def _group_identities(groups):
     result = {}
     for name, records in groups.items():
         identities = []
@@ -285,7 +285,7 @@ def _group_identities(groups, *, legacy=False):
             identity = (meta['Jenis Pajak'], meta.get('Masa Pajak', ''), meta.get('Model SPT', ''))
             if identity not in identities:
                 identities.append(identity)
-        result[name] = ('legacy' if legacy else 'model', tuple(identities))
+        result[name] = ('model', tuple(identities))
     return result
 
 
@@ -303,10 +303,21 @@ def _workbook_scope(run, path, relative):
                     identity = ('MPN', str(run['year']), '')
                     return ({relative: _mpn_identity(run)}, [(relative, identity, "'MPN'!A1")], False, [])
                 proof = read_workbook_proof(workbook)
-                targets = None
-                locations = []
                 nested_pdfs = False
-                if proof is not None:
+                locations = []
+                if proof is None:
+                    if relative != 'resume.xlsx':
+                        raise ValueError('Existing workbook has no supported scope proof')
+                    scope = coretax.summary_scope(workbook)
+                    if any(scope[key] != run[key] for key in ('npwp', 'year', 'year_basis')):
+                        raise ValueError('Existing workbook scope/NPWP cannot authorize overwrite')
+                    rows = list(workbook['Daftar SPT'].iter_rows(min_row=5, min_col=1, max_col=5))
+                    source = {'records': [{'meta': {'Jenis Pajak': row[1].value,
+                                                     'Masa Pajak': row[3].value,
+                                                     'Model SPT': row[4].value}} for row in rows]}
+                    if scope['record_count'] != len(rows):
+                        raise ValueError('Existing workbook scope count cannot be verified')
+                else:
                     if any(proof[key] != run[key] for key in ('npwp', 'year', 'year_basis')):
                         raise ValueError('Existing workbook scope/NPWP cannot authorize overwrite')
                     source = proof
@@ -314,70 +325,43 @@ def _workbook_scope(run, path, relative):
                                       and item['relative_path'].startswith('attachments/')
                                       for record in proof['records']
                                       for item in record.get('attachments', []))
-                    if relative == 'resume.xlsx':
-                        raise ValueError('Unknown resume workbook scope')
-                    offset = 0
-                    for record in source['records']:
-                        title = workbook.sheetnames[offset].replace("'", "''")
-                        locations.append(f"'{title}'!A1")
-                        offset += len(record_forms(record))
-                else:
-                    scope = coretax.summary_scope(workbook)
-                    if any(scope[key] != run[key] for key in ('npwp', 'year', 'year_basis')):
-                        raise ValueError('Existing workbook scope/NPWP cannot authorize overwrite')
-                    rows = list(workbook['Daftar SPT'].iter_rows(min_row=5, min_col=1, max_col=5))
-                    records = [{'meta': {'Jenis Pajak': row[1].value, 'Masa Pajak': row[3].value,
-                                         'Model SPT': row[4].value}} for row in rows]
-                    if scope['record_count'] != len(records):
-                        raise ValueError('Existing workbook scope count cannot be verified')
-                    source = {'records': records}
-                    links = [row[0].hyperlink for row in rows]
-                    if relative == 'resume.xlsx':
-                        targets = [link.target if link else None for link in links]
-                        locations = [link.location if link else None for link in links]
-                    else:
-                        nested_pdfs = any(row[2].value == 'COMPLETE'
-                                          and isinstance(row[5].value, str)
-                                          and row[5].value.startswith('attachments/')
-                                          for row in workbook['Audit'].iter_rows(min_col=1, max_col=6))
-                        form_locations = {"'" + title.replace("'", "''") + "'!A1"
-                                          for title in workbook.sheetnames
-                                          if title not in {'Ringkasan', 'Daftar SPT', 'Audit'}}
-                        for link in links:
-                            location = (link.target[1:] if link and link.target
-                                        and link.target.startswith('#') else None)
-                            if location not in form_locations:
-                                raise ValueError('Existing workbook first-form sheet link cannot be verified')
-                            locations.append(location)
-                for legacy in (False, True):
-                    try:
-                        groups = workbook_groups(source, legacy=legacy)
-                    except (ValueError, TypeError):
-                        continue
-                    if relative == 'resume.xlsx':
-                        filenames = {id(record): name for name, records in groups.items() for record in records}
-                        expected = [filenames[id(record)] for record in source['records']]
-                        if targets != expected:
-                            continue
-                    elif set(groups) != {relative}:
-                        continue
-                    references = []
-                    record_identities = []
-                    for record, location in zip(source['records'], locations):
-                        meta = record['meta']
-                        identity = (meta.get('Jenis Pajak'), meta.get('Masa Pajak'), meta.get('Model SPT'))
-                        filename = filenames[id(record)] if relative == 'resume.xlsx' else relative
-                        references.append((filename, identity, location))
-                        if proof is not None and 'record_id' in record:
-                            record_identities.append((record['record_id'], identity))
-                    identities = _group_identities(groups, legacy=legacy)
-                    if relative == 'resume.xlsx':
-                        mpn = coretax.read_resume_mpn(workbook)
-                        if mpn is not None:
-                            identities[mpn['filename']] = _mpn_identity(run)
-                            references.append((mpn['filename'], ('MPN', str(run['year']), ''), "'MPN'!A1"))
-                    return identities, references, nested_pdfs, record_identities
-                raise ValueError('Unknown workbook filename or literal period/model scope')
+                    if relative != 'resume.xlsx':
+                        offset = 0
+                        for record in source['records']:
+                            title = workbook.sheetnames[offset].replace("'", "''")
+                            locations.append(f"'{title}'!A1")
+                            offset += len(record_forms(record))
+                try:
+                    groups = workbook_groups(source)
+                except (ValueError, TypeError):
+                    raise ValueError('Unknown workbook filename or literal period/model scope')
+                if relative == 'resume.xlsx':
+                    links = [row[0].hyperlink for row in
+                             workbook['Daftar SPT'].iter_rows(min_row=5, min_col=1, max_col=5)]
+                    targets = [link.target if link else None for link in links]
+                    locations = [link.location if link else None for link in links]
+                    filenames = {id(record): name for name, records in groups.items() for record in records}
+                    expected = [filenames[id(record)] for record in source['records']]
+                    if targets != expected:
+                        raise ValueError('Unknown workbook filename or literal period/model scope')
+                elif set(groups) != {relative}:
+                    raise ValueError('Unknown workbook filename or literal period/model scope')
+                references = []
+                record_identities = []
+                for record, location in zip(source['records'], locations):
+                    meta = record['meta']
+                    identity = (meta.get('Jenis Pajak'), meta.get('Masa Pajak'), meta.get('Model SPT'))
+                    filename = filenames[id(record)] if relative == 'resume.xlsx' else relative
+                    references.append((filename, identity, location))
+                    if proof is not None and 'record_id' in record:
+                        record_identities.append((record['record_id'], identity))
+                identities = _group_identities(groups)
+                if relative == 'resume.xlsx':
+                    mpn = coretax.read_resume_mpn(workbook)
+                    if mpn is not None:
+                        identities[mpn['filename']] = _mpn_identity(run)
+                        references.append((mpn['filename'], ('MPN', str(run['year']), ''), "'MPN'!A1"))
+                return identities, references, nested_pdfs, record_identities
             finally:
                 workbook.close()
     except (ValueError, OSError):
@@ -492,7 +476,7 @@ def _inspect(run, downloads, target, *, historical=False):
         return {'target': str(target), 'scope': (run['npwp'], run['year'], run['year_basis']),
                 'selected_files': names, 'files': [], 'directories': directories,
                 'workbooks': {}, 'attachments': {}, 'json': {},
-                'legacy_layout': False, 'period_identity_conflict': False}
+                'layout_conflict': False, 'period_identity_conflict': False}
     fingerprints, identities, indexed = {}, {}, {}
     physical_references, resume_references = [], []
     physical_ids = {}
@@ -554,11 +538,10 @@ def _inspect(run, downloads, target, *, historical=False):
     corporate_files = [name for name, (_, entries) in identities.items()
                        if any(tax == 'PPh Badan' for tax, period, model in entries)]
     flat_selected_pdfs = any('/' not in item['relative_path'] for item in verified_declarations(run))
-    # A new flat export must not leave old nested declarations in the same set.
-    legacy_layout = (any(layout == 'legacy' for layout, entries in identities.values())
-                     or (flat_selected_pdfs and nested_pdfs))
+    # A new flat export must not leave nested declarations in the same set.
+    layout_conflict = flat_selected_pdfs and nested_pdfs
     _approved_existing_pdfs(run, target, actual_pdfs, corporate_files,
-                            validate_all=historical or legacy_layout or period_identity_conflict)
+                            validate_all=historical or layout_conflict or period_identity_conflict)
     for name, fingerprint in {**fingerprints, **pdf_states, **json_states}.items():
         if _fingerprint(coretax.output_path(target, name)) != fingerprint:
             raise ValueError('Existing output bytes changed during consent inspection')
@@ -568,7 +551,7 @@ def _inspect(run, downloads, target, *, historical=False):
             'files': [name for name in names if name in actual | actual_pdfs | actual_json],
             'directories': directories, 'workbooks': fingerprints, 'attachments': pdf_states,
             'json': json_states,
-            'legacy_layout': legacy_layout, 'period_identity_conflict': period_identity_conflict}
+            'layout_conflict': layout_conflict, 'period_identity_conflict': period_identity_conflict}
 
 
 def existing_outputs(run, downloads):
@@ -590,7 +573,7 @@ def existing_outputs(run, downloads):
     # Historical timestamp folders are read-only. A conflicting canonical
     # scope must be explicitly resolved; never fork or silently overwrite it.
     if (_private_json(run) and (parent / 'json').exists()
-            or snapshot['legacy_layout'] or snapshot['period_identity_conflict']):
+            or snapshot['layout_conflict'] or snapshot['period_identity_conflict']):
         raise ValueError('Canonical SPT output requires migration or scope conflict resolution')
     return snapshot
 

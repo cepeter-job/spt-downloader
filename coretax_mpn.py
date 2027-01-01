@@ -44,9 +44,6 @@ MPN_DIRECT_LIST_PAGE_SIZES = ('10', '50', '100')
 MPN_DIRECT_DEFAULT_PAGE_SIZE = 100
 MPN_PROBE_PAGE_SIZE = 50
 SCOPED_ONLY_MODE = 'scoped-only'
-LEGACY_SCOPED_ONLY_FORMAT = 'scoped-only-in-v1'
-# Older checkpoints and workbooks used the receipt format as their mode.
-SCOPED_ONLY_MODES = (SCOPED_ONLY_MODE, LEGACY_SCOPED_ONLY_FORMAT)
 NUMBER = re.compile(r'-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?\Z')
 ROW_KEYS = ('record_id', 'header_id', 'period_code', 'period_label', 'transaction_date',
             'posting_date', 'transaction_number', 'accounting_type', 'accounting_detail',
@@ -756,7 +753,7 @@ def validate_mpn(run):
     scope_mode = value.get('year_scope_mode')
     scope_proof = value.get('year_scope_proof')
     if scope_mode is not None or scope_proof is not None:
-        if scope_mode not in SCOPED_ONLY_MODES or not direct_api or value.get('inventory_scope') != DEBIT_NONZERO_INVENTORY:
+        if scope_mode != SCOPED_ONLY_MODE or not direct_api or value.get('inventory_scope') != DEBIT_NONZERO_INVENTORY:
             raise MpnSafetyError('MPN year scope declaration is unsupported')
         if scope_proof is None:
             if value['status'] == 'COMPLETE':
@@ -782,7 +779,7 @@ def _mpn_origin_supported(binding, value, direct_api, scope_mode):
     if kind in ('list', 'detail') and direct_api and origin == DIRECT_POST_ORIGIN:
         return True
     if kind == 'list' and origin == SCOPED_POST_ORIGIN:
-        return scope_mode in SCOPED_ONLY_MODES
+        return scope_mode == SCOPED_ONLY_MODE
     if kind == 'list' and origin == DIRECT_BOOTSTRAP_ORIGIN:
         return (value.get('capture_transport') == DIRECT_LIST_FIRST_TRANSPORT
                 and scope_mode is None
@@ -1166,7 +1163,7 @@ def _reconcile_held(run, readers, scoped_context=None):
     seen_paths = set()
     direct_api = value.get('capture_transport') in (DIRECT_API_TRANSPORT, DIRECT_LIST_FIRST_TRANSPORT)
     inventory_scope = value.get('inventory_scope')
-    scoped_only = value.get('year_scope_mode') in SCOPED_ONLY_MODES
+    scoped_only = value.get('year_scope_mode') == SCOPED_ONLY_MODE
     scoped_list_first = scoped_only and scoped_context is not None and scoped_context['allow_list_first_detail']
 
     def list_filters(request):
@@ -1365,7 +1362,7 @@ def mpn_custody(run, folder, check_cancel=None):
         scoped_readers, scoped_context = [], None
         value = run.get('mpn', {})
         proof = value.get('year_scope_proof')
-        if proof is not None and value.get('year_scope_mode') in SCOPED_ONLY_MODES:
+        if proof is not None and value.get('year_scope_mode') == SCOPED_ONLY_MODE:
             from coretax_mpn_period_probe import hold_scoped_only_proof
             scoped_context, scoped_readers = hold_scoped_only_proof(
                 run, root, readers, stack, guard, check_cancel)

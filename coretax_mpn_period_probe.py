@@ -17,7 +17,7 @@ from coretax_mpn import (DEBIT_NONZERO_INVENTORY, MAX_BODY, MpnSafetyError, MpnU
                          period_code_year, rounded_terminal_total, source_integer,
                          validate_page_total, validate_terminal_probe,
                          MPN_LIST_PAGE_SIZES,
-                         LEGACY_SCOPED_ONLY_FORMAT, MPN_PROBE_PAGE_SIZE, PROBE_ORIGIN,
+                         MPN_PROBE_PAGE_SIZE, PROBE_ORIGIN,
                          SCOPED_POST_ORIGIN, SCOPED_BOOTSTRAP_ORIGIN,
                          mpn_scoped_bootstrap_matches, mpn_scoped_filters_match)
 from spt_desktop.output_windows import DirectoryGuard, locked_file
@@ -950,7 +950,7 @@ def scoped_inventory_pages(ui,context,max_pages):
 
 def validate_scoped_only_proof(proof):
     if (not isinstance(proof,dict) or set(proof)!={'format','catalog_sha256','source_pins','bootstrap','guards'}
-            or proof['format'] not in (LEGACY_SCOPED_ONLY_FORMAT, SCOPED_ONLY_FORMAT, SCOPED_ONLY_DIRECT_FORMAT)
+            or proof['format'] not in (SCOPED_ONLY_FORMAT, SCOPED_ONLY_DIRECT_FORMAT)
             or type(proof['catalog_sha256']) is not str
             or not re.fullmatch(r'[0-9a-f]{64}',proof['catalog_sha256'])
             or not isinstance(proof['source_pins'],dict) or not proof['source_pins']
