@@ -2212,7 +2212,13 @@ def _admit_induk_accounting_method(form, independent, lifetime, check_cancel, ga
             return 'accounting_method_wrapper_name';
         const style=getComputedStyle(node);
         const rects=[...node.getClientRects()];
-        if(style.display==='none'||style.visibility!=='visible'||style.opacity==='0'||
+        let transparent=false;
+        for(let element=node;element;element=element.parentElement){
+            if(parseFloat(getComputedStyle(element).opacity)===0){
+                transparent=true;break;
+            }
+        }
+        if(style.display==='none'||style.visibility!=='visible'||transparent||
            !rects.some(rect=>rect.width>0&&rect.height>0))
             return 'accounting_method_wrapper_visibility';
         if(node.getAttribute('optionlabel')!=='CodeDescription'||

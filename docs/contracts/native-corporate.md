@@ -124,7 +124,7 @@ Corporate Induk v9 control capability accepts one additional exact CIT/MAIN/VEND
 
 ## Induk v10 reviewed caption projection (#669)
 
-Additive descriptor `corporate-induk-submitted-captions-v10` preserves all v1-v9 replay semantics. The observer upgrades a v9 proof only after admitting one visible owned `p-dropdown#AccountingMethod[name=AccountingMethod][optionlabel=CodeDescription][optionvalue=Code]` without a `ui-dropdown` wrapper, then appends the `AccountingMethod` control. Visibility requires computed `display` not `none`, computed `visibility` `visible`, nonzero opacity and a positive rendered rectangle. Missing, malformed, hidden, zero-area, wrapped or unowned structures keep v9 and never authorize the upgraded descriptor.
+Additive descriptor `corporate-induk-submitted-captions-v10` preserves all v1-v9 replay semantics. The observer upgrades a v9 proof only after admitting one visible owned `p-dropdown#AccountingMethod[name=AccountingMethod][optionlabel=CodeDescription][optionvalue=Code]` without a `ui-dropdown` wrapper, then appends the `AccountingMethod` control. Visibility requires computed `display` not `none`, computed `visibility` `visible`, nonzero effective opacity through ancestors and a positive rendered rectangle. Missing, malformed, hidden, transparent, zero-area, wrapped or unowned structures keep v9 and never authorize the upgraded descriptor.
 
 The reviewed `AccountingMethod` code table projects `BO001` as `Pencatatan`, `BO002` as `Pembukuan Stelsel Kas` and `BO003` as `Pembukuan Stelsel Akrual`. Unknown, null or non-string codes are not guessed; the caption remains named as unprojected.
 

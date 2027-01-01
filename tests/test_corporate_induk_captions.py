@@ -377,7 +377,8 @@ def test_v10_partial_audit_names_unprojected_captions_in_saved_workbook(tmp_path
 
 @pytest.mark.parametrize('defect', [
     'valid', 'missing', 'wrapper', 'option', 'visible',
-    'direct-visibility', 'inherited-visibility', 'zero-area'])
+    'direct-visibility', 'inherited-visibility', 'direct-opacity',
+    'inherited-opacity', 'zero-area'])
 def test_observer_upgrades_exact_accounting_method_dropdown_to_v10(
         browser, tmp_path, monkeypatch, defect):
     fixture = InactiveFixture(browser, monkeypatch)
@@ -392,6 +393,7 @@ def test_observer_upgrades_exact_accounting_method_dropdown_to_v10(
             if defect not in ('valid', 'missing'):
                 style = ('display:none' if defect == 'visible' else
                          'display:block;visibility:hidden' if defect == 'direct-visibility' else
+                         'display:block;opacity:0' if defect == 'direct-opacity' else
                          'display:block;width:0;height:0;padding:0;border:0;overflow:hidden'
                          if defect == 'zero-area' else 'display:block')
                 markup = (f'<p-dropdown id="AccountingMethod" name="AccountingMethod" style="{style}" '
@@ -401,6 +403,8 @@ def test_observer_upgrades_exact_accounting_method_dropdown_to_v10(
                     markup = '<ui-dropdown>' + markup + '</ui-dropdown>'
                 elif defect == 'inherited-visibility':
                     markup = '<div style="visibility:hidden">' + markup + '</div>'
+                elif defect == 'inherited-opacity':
+                    markup = '<div style="opacity:0">' + markup + '</div>'
                 page.evaluate('markup => document.querySelector("rshshr-citr-main-form")'
                               '.insertAdjacentHTML("beforeend", markup)', markup)
             elif defect == 'valid':
@@ -496,3 +500,60 @@ def test_v10_exported_badan_workbook_consolidates_into_kkp(
         assert result['Induk']['C4'].value is None
     finally:
         result.close()
+
+
+def _exported_badan(tmp_path, monkeypatch, name, changes):
+    packets, record, forms = caption_amendment(
+        monkeypatch, model='NORMAL', replacement='absent',
+        changes={'NetIncomeBeforeTax': corpus.Number('2345678'),
+                 'FiscalNetIncomeAfterTax': corpus.Number('2345678'),
+                 'TaxableIncome': corpus.Number('2345000'),
+                 'IncomeTaxInAYear': corpus.Number('123456'), **changes})
+    _, section, _ = decode(packets, record, forms)
+    if name == 'missing-fiscal':
+        section['fields'] = [
+            field for field in section['fields']
+            if 'Setelah Fasilitas Pajak' not in str(field.get('label'))]
+    record.update(capture_complete=True, sections=[section])
+    run = {'npwp': corpus.NPWP, 'year': 2025, 'year_basis': 'period',
+           'inventory_complete': True, 'complete': True, 'errors': [],
+           'records': [record]}
+    scope = tmp_path / name / f'{corpus.NPWP} - Synthetic WP' / '2025'
+    coretax.save_output(run, scope)
+    filename, = [item for item in run['output_files'] if item != 'resume.xlsx']
+    return scope, filename
+
+
+@pytest.mark.parametrize(('name', 'changes', 'row', 'label'), [
+    ('null-tax', {'IncomeTaxInAYear': None}, 'A19', 'Penghasilan Kena Pajak'),
+    ('missing-fiscal', {}, 'A18', 'Penghasilan Kena Pajak'),
+])
+def test_v10_compacted_export_never_rebinds_taxable_income_as_tax_or_fiscal(
+        tmp_path, monkeypatch, name, changes, row, label):
+    from test_sedotan_kkp import _template
+    from spt_desktop.sedotan_kkp import merge_sedotan
+    from spt_desktop.sedotan_kkp_projection import source_layout_matches
+
+    scope, filename = _exported_badan(tmp_path, monkeypatch, name, changes)
+    source = load_workbook(scope / filename)
+    try:
+        sheet = source['Induk']
+        assert sheet[row].value == label
+        assert sheet['A6'].value == '1. NPWP' and sheet['A17'].value == (
+            'Penghasilan Neto Fiskal sebelum Fasilitas Pajak')
+        assert not source_layout_matches(source, 'PPh Badan', corpus.NPWP)
+    finally:
+        source.close()
+    template, output = tmp_path / f'{name}.xlsx', tmp_path / f'{name}-merged.xlsx'
+    _template(template)
+    merge_sedotan(scope, template, output)
+    merged = load_workbook(output)
+    try:
+        badan = merged['Badan']
+        assert badan['D19'].value is None
+        assert badan['D18'].value in (None, 2345678)
+        assert badan['D18'].value != 2345000
+        assert merged['Sumber']['B40'].value is None
+        assert merged['Induk']['C4'].value is None
+    finally:
+        merged.close()

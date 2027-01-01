@@ -71,6 +71,24 @@ _INDUK_VALUE_ROWS = {
     },
 }
 
+# Target KKP row -> accepted source captions for the mapped amount. Compacted
+# exports can align the sparse legacy anchors while shifting another row into
+# a mapped slot, so check each present source label before binding the layout.
+_INDUK_SOURCE_LABELS = {
+    'PPh Badan': {
+        17: ('Penghasilan Neto Fiskal sebelum Fasilitas Pajak',),
+        18: ('Penghasilan Neto Fiskal Setelah Fasilitas Pajak',),
+        19: ('PPh Terutang',),
+        20: ('Apakah terdapat kredit pajak yang dibayarkan di luar negeri dan/atau dipotong/pungut oleh pihak lain?',),
+        21: ('Angsuran PPh Pasal 25',),
+        22: ('Surat Tagihan Pajak PPh Pasal 25 (hanya pokok pajak)',),
+        23: ('Apakah Wajib Pajak memperoleh Fasilitas Pengurangan PPh Badan?',),
+        24: ('PPh yang Kurang/Lebih Bayar',),
+        26: ('Apakah Wajib Pajak menerima atau memperoleh penghasilan yang dikenakan PPh yang bersifat final?',
+             'Bunga tabungan atau deposito', 'Bunga tabungan'),
+    },
+}
+
 
 def _put(cell, value):
     if cell.data_type == 'f':
@@ -125,6 +143,31 @@ def _form(book, name):
     return book[name] if book is not None and name in book else None
 
 
+def _induk_label_text(value):
+    if not isinstance(value, str) or not value.strip():
+        return None
+    text = re.sub(r'^[0-9]+(?:\.[a-z])?\.\s*', '', value.strip())
+    text = text.removesuffix(' / Tidak / Ya').strip()
+    return re.sub(r'\s*\*\s*$', '', text)
+
+
+def _induk_labels_match(sheet, family, layout, value_rows):
+    expected = _INDUK_SOURCE_LABELS.get(family, {})
+    allow_blank = layout == 'legacy'
+    for target, source in value_rows.items():
+        labels = expected.get(target)
+        if labels is None:
+            continue
+        raw = _value(sheet, f'A{source}')
+        if raw is None:
+            if not allow_blank:
+                return False
+            continue
+        if _induk_label_text(raw) not in labels:
+            return False
+    return True
+
+
 def _bound_induk_layout(book, family):
     layouts = [('legacy', _INDUK_LAYOUTS[family])]
     if family in _INDUK_EXPORT_LAYOUT:
@@ -133,7 +176,10 @@ def _bound_induk_layout(book, family):
         sheet = _form(book, name)
         if sheet is not None and all(
                 _value(sheet, cell) == label for cell, label in anchors.items()):
-            return sheet, _INDUK_VALUE_ROWS.get(family, {}).get(layout, {})
+            value_rows = _INDUK_VALUE_ROWS.get(family, {}).get(layout, {})
+            if not _induk_labels_match(sheet, family, layout, value_rows):
+                continue
+            return sheet, value_rows
     return None, None
 
 
