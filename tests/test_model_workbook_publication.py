@@ -7,6 +7,7 @@ from openpyxl import load_workbook
 
 import coretax
 import coretax_exporter as exporter
+from coretax_pdf import attachment_declarations
 from spt_desktop import output
 from support.support_financial_publication import PDF, CHANGED_PDF, declare_pdf
 from support_runs import model_run
@@ -113,7 +114,6 @@ def test_old_combined_outputs_are_preserved_and_new_layout_uses_a_new_folder(tmp
 
 
 def test_retired_combined_workbook_is_refused(tmp_path):
-    from coretax_pdf import attachment_declarations
     downloads = tmp_path / 'Downloads'
     run, old = legacy_export(downloads)
     run['output_attachments'] = attachment_declarations(run)
@@ -130,6 +130,8 @@ def test_retired_combined_workbook_is_refused(tmp_path):
 def test_old_layout_migration_does_not_ignore_wrong_taxpayer_scope(tmp_path, format_name):
     downloads = tmp_path / 'Downloads'
     run, old = legacy_export(downloads, format_name=format_name)
+    run['output_attachments'] = attachment_declarations(run)
+    output.existing_outputs(run, downloads)
     path = old / 'resume.xlsx'
     workbook = load_workbook(path)
     try:

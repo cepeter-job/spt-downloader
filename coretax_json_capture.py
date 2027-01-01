@@ -4747,6 +4747,8 @@ def json_output_names(run):
 
 
 def verified_json_names(run):
+    # Deriving names rejects unknown explicit layouts even for empty runs.
+    # Workbook-only exports may omit the stamp; published JSON may not.
     expected = json_output_names(run)
     if expected:
         _require_json_output_layout(run)
@@ -4810,35 +4812,36 @@ def json_custody(run, folder, *, published=True, target_layout=None, check_cance
             _verify_json_stream(streams[item['relative_path']], item, check_cancel)
 
 
+def _selected_json_paths(entries):
+    """Check both destinations without adding retired paths to the publish plan."""
+    for _, _, items in entries:
+        for item in items:
+            yield item['relative_path'], item
+            # A matching ordinal copy is a conflict check only, never an input.
+            yield item['source_path'].removeprefix('returns/'), item
+
+
 def verify_existing_json(run, folder):
     """Refuse changed selected destination evidence before CLI replacement.
 
     A destination can contain only some selected attempts. Missing new files
     are allowed; every existing selected file must match its declared bytes.
     """
-    _json_output_entries(run)  # Refuse unknown explicit layouts on the source run.
+    _json_output_layout(run)  # Refuse unknown explicit layouts before setting the destination.
     # Destination scan uses the current-layout view: a fresh private run has
     # no stamp yet, and its published destination is always tax-kind-v1.
     view = {**run, 'json_output_layout': JSON_OUTPUT_LAYOUT}
     entries = _json_output_entries(view)
     if not entries:
         return
-    selected = {item['relative_path']: item
-                for _, _, items in entries for item in items}
-    # A conflicting copy at the retired ordinal path for the same attempt
-    # refuses too; it is never read as published input.
-    for item in selected.values():
-        ordinal_path = 'json/' + item['source_path'].removeprefix('returns/json/')
-        if ordinal_path not in selected:
-            selected[ordinal_path] = {**item, 'relative_path': ordinal_path}
     root = Path(folder).absolute()
     if '..' in root.parts:
         raise JsonSafetyError('Unsafe JSON evidence destination')
     with DirectoryGuard() as guard:
         guard.include({p: _ordinary_directory(p) for p in reversed([root, *root.parents])})
-        for item in selected.values():
+        for relative_path, item in _selected_json_paths(entries):
             parent = root
-            parts = Path(item['relative_path']).parts
+            parts = Path(relative_path).parts
             for index, component in enumerate(parts):
                 if any(p.name.casefold() == component.casefold() and p.name != component
                        for p in parent.iterdir()):

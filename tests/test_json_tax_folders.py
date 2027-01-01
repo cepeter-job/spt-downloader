@@ -8,7 +8,7 @@ import pytest
 import coretax
 from coretax_json import JsonSafetyError
 from coretax_json_capture import (checkpoint_bodies, copy_held_json, json_custody,
-                                  json_output_names, verified_json_names)
+                                  json_output_names, verified_json_names, verify_existing_json)
 from spt_desktop import output
 from test_json_output_folder import captured_run
 
@@ -68,6 +68,33 @@ def test_cli_and_desktop_use_spt_names_without_changing_original_evidence(tmp_pa
         assert checkpoint_bodies(final, capture, record, capture['scope'],
                                  published=True, output_layout=LAYOUT)
     coretax.verify_outputs(run, final)
+
+
+def test_workbook_only_verification_allows_absence_but_not_invalid_layout():
+    run = {'records': []}
+    assert verified_json_names(run) == []
+    assert verified_json_names({**run, 'json_output_layout': LAYOUT}) == []
+    with pytest.raises(JsonSafetyError, match='Unsupported JSON output layout'):
+        verified_json_names({**run, 'json_output_layout': 'tax-kind-v2'})
+    with pytest.raises(JsonSafetyError, match='JSON output declaration differs'):
+        verified_json_names({**run, 'output_json': ['json/undeclared.json']})
+
+
+def test_matching_selected_copies_do_not_change_the_publication_plan(tmp_path):
+    source, destination = tmp_path / 'private', tmp_path / 'destination'
+    run = captured_run(source)
+    before = deepcopy(run)
+    for name, data in original_bytes(run, source).items():
+        for prefix in ('json', 'json/PPh Badan'):
+            path = destination / prefix / name.removeprefix('returns/json/')
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(data)
+    verify_existing_json(run, destination)
+    assert run == before
+    names = list(named_bytes(run, source, 'PPh Badan'))
+    declared = {**run, 'json_output_layout': LAYOUT, 'output_json': names}
+    verify_existing_json(declared, destination)
+    assert verified_json_names(declared) == names
 
 
 def test_fresh_dom_only_save_needs_no_layout_stamp(tmp_path):
@@ -163,13 +190,13 @@ def test_changed_selected_evidence_in_either_layout_blocks_replacement(tmp_path,
     target.write_bytes(b'{"SYNTHETIC":"CHANGED SELECTED"}')
     before = {p.relative_to(final).as_posix(): p.read_bytes()
               for p in final.rglob('*') if p.is_file()}
-    with pytest.raises((RuntimeError, ValueError)):
+    with pytest.raises(JsonSafetyError, match='JSON evidence bytes changed'):
         output.publish_workbooks(run, source, tmp_path / 'Downloads', 'replacement', overwrite=True)
     assert {p.relative_to(final).as_posix(): p.read_bytes()
             for p in final.rglob('*') if p.is_file()} == before
 
 
-@pytest.mark.parametrize('location', ['named'])
+@pytest.mark.parametrize('location', ['legacy', 'named'])
 def test_case_alias_in_either_selected_layout_is_refused(tmp_path, location):
     source = tmp_path / 'source'
     run = captured_run(source)
@@ -194,8 +221,8 @@ def test_existing_missing_layout_manifest_blocks_replacement(tmp_path):
     changed.write_bytes(b'{"SYNTHETIC":"CHANGED EVIDENCE"}')
     before = {p.relative_to(destination).as_posix(): p.read_bytes()
               for p in destination.rglob('*') if p.is_file()}
-    fresh = captured_run(tmp_path / 'fresh')
-    with pytest.raises((RuntimeError, ValueError, FileExistsError)):
+    fresh = captured_run(tmp_path / 'fresh', ordinal=2)
+    with pytest.raises(FileExistsError, match='Existing output layout is unsupported'):
         coretax.save_output(fresh, destination, json_source=tmp_path / 'fresh')
     assert {p.relative_to(destination).as_posix(): p.read_bytes()
             for p in destination.rglob('*') if p.is_file()} == before
