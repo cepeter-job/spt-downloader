@@ -50,7 +50,8 @@ For `Class.method`, find the class and method definitions in that file.
 [Entry points](#1-start-from-the-correct-entry-point) ·
 [Export flow](#2-follow-one-export-job) ·
 [Script catalog, path-sensitive consumers and relocation history](#ownership-index-script-catalog-and-path-sensitive-consumers) ·
-[Evidence formats](#4-recognize-the-evidence-being-read)
+[Evidence formats](#4-recognize-the-evidence-being-read) ·
+[File placement and relocation criteria](pengembangan.md#repository-structure-and-file-placement)
 
 <a id="1-mulai-dari-pintu-masuk-yang-benar"></a>
 ## 1. Start from the correct entry point
@@ -63,7 +64,7 @@ For `Class.method`, find the class and method definitions in that file.
 See [Coretax workspace](contracts/desktop.md#coretax-workspace) for the Qt entry
 point and the role of the legacy Tk source.
 
-**Defaults differ by entry point.** [`app.DEFAULTS` and `load_preferences`](../spt_desktop/app.py)
+**Defaults differ by entry point.** [`desktop_preferences.DEFAULTS` and `load_preferences`](../spt_desktop/desktop_preferences.py)
 use `json-first` for new desktop settings and preserve saved DOM choices.
 [`coretax.parser`](../coretax.py), [`JobController.start`](../spt_desktop/controller.py),
 and [`worker.run_job`](../spt_desktop/worker.py) still use `dom` when the caller
@@ -266,7 +267,8 @@ Example source searches that do not run the application, from the repository roo
 ```sh
 rg -n 'def (collect_details|save_output|publish_workbooks)' coretax_browser.py coretax.py spt_desktop/output.py
 rg -n 'class JobController|def (_start_worker|_finish|stop)' spt_desktop/controller.py
-rg -n 'WORKER_FILES|PYTHON_PROFILES|DEFAULTS' spt_desktop/runtime.py spt_desktop/app.py
+rg -n 'WORKER_FILES|PYTHON_PROFILES' spt_desktop/runtime.py
+rg -n '^DEFAULTS|^def (load_preferences|save_preferences)' spt_desktop/desktop_preferences.py
 rg -n 'check_inventories|shard_for|choose_mode' scripts/ci_tests.py scripts/ci_route.py tests/test_ci_routing.py
 ```
 
