@@ -149,8 +149,12 @@ def test_selection_and_consent_dialogs_use_standard_button_box(qt):
             dialog.close()
 
 
-@pytest.mark.parametrize('key_name', ['Key_Return', 'Key_Enter'])
-def test_selection_dialog_focused_stop_rejects_on_return(qt, key_name):
+@pytest.mark.parametrize(('target', 'key_name', 'expected'), [
+    ('stop', 'Key_Return', [[]]),
+    ('stop', 'Key_Enter', [[]]),
+    ('confirm', 'Key_Return', [['synthetic-1']]),
+])
+def test_selection_dialog_focused_buttons_handle_return(qt, target, key_name, expected):
     from PySide6.QtCore import Qt
     from PySide6.QtTest import QTest
     from PySide6.QtWidgets import QDialog
@@ -170,41 +174,13 @@ def test_selection_dialog_focused_stop_rejects_on_return(qt, key_name):
         qt.processEvents()
         dialog.table.selectRow(0)
         assert dialog.confirm.isEnabled()
-        dialog.stop.setFocus()
+        control = getattr(dialog, target)
+        control.setFocus()
         qt.processEvents()
-        assert dialog.stop.hasFocus()
-        QTest.keyClick(dialog.stop, getattr(Qt.Key, key_name))
-        assert sent == [[]]
-        assert dialog.result() == QDialog.DialogCode.Rejected
-    finally:
-        dialog.close()
-
-
-def test_selection_dialog_focused_confirm_accepts_once_on_return(qt):
-    from PySide6.QtCore import Qt
-    from PySide6.QtTest import QTest
-    from PySide6.QtWidgets import QDialog
-
-    from spt_desktop.qt_interactions import SelectionDialog
-
-    records = [
-        {'record_id': 'synthetic-1',
-         'meta': {'Jenis Pajak': 'PPN', 'Masa Pajak': 'Januari 2025', 'Model SPT': 'Normal'}},
-    ]
-    dialog = SelectionDialog(None, records, '0000000000000000', '2025')
-    sent = []
-    try:
-        dialog.finished.connect(lambda result: sent.append(
-            dialog.selected_ids() if result == QDialog.DialogCode.Accepted else []))
-        dialog.open()
-        qt.processEvents()
-        dialog.table.selectRow(0)
-        assert dialog.confirm.isEnabled()
-        dialog.confirm.setFocus()
-        qt.processEvents()
-        assert dialog.confirm.hasFocus()
-        QTest.keyClick(dialog.confirm, Qt.Key.Key_Return)
-        assert sent == [['synthetic-1']]
-        assert dialog.result() == QDialog.DialogCode.Accepted
+        assert control.hasFocus()
+        QTest.keyClick(control, getattr(Qt.Key, key_name))
+        assert sent == expected
+        assert dialog.result() == (
+            QDialog.DialogCode.Accepted if target == 'confirm' else QDialog.DialogCode.Rejected)
     finally:
         dialog.close()
