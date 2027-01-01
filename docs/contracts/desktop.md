@@ -222,7 +222,9 @@ selected. Legacy Tk still uses a separate tax-year choice. Account changes
 clear the selection. Active jobs lock it until the owned worker has exited.
 **Muat ulang** starts a read-only refresh and respects Stop. A verified partial
 list remains selectable. Qt reports its partial status and verified case count
-in the job dock.
+in the job dock. A partial read records one `my_cases.list_partial` warning with
+the fixed stop reason and counts only; it never records NPWP, taxpayer names,
+case numbers, or row values.
 If the owned browser observes HTTP 500 on the main-frame GET to Coretax's
 sign-in authorization endpoint, the worker stops waiting for login and returns
 `BLOCKED` before reading the case grid. The workspace shows the HTTP 500 and

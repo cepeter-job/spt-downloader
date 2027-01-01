@@ -180,6 +180,80 @@ def test_collect_admits_valid_pages_before_enrichment_and_blocks_bad_pages():
     assert result == {"partial": True, "rows": []}
 
 
+def _partial_records(monkeypatch):
+    cases = importlib.import_module("spt_desktop.my_cases")
+    records = []
+    monkeypatch.setattr(
+        cases.diagnostics, "record", lambda event, **fields: records.append((event, fields)))
+    return cases, records
+
+
+def test_short_page_records_bounded_partial_diagnostic(monkeypatch):
+    cases, records = _partial_records(monkeypatch)
+
+    result = cases.collect_my_cases(lambda _: (9, [_source_row()]), lambda: None)
+
+    assert result == {"partial": True, "rows": [[
+        "0000000000001234", "Synthetic Taxpayer", "", "TEST-001", "Synthetic step"]]}
+    assert records == [("my_cases.list_partial", {
+        "level": "WARNING", "operation": "my_cases", "my_cases_selection": "list",
+        "my_cases_partial_reason": "total_mismatch", "my_cases_total": 9,
+        "my_cases_admitted": 1, "my_cases_rows": 1, "my_cases_pages": 1,
+        "my_cases_years_incomplete": False})]
+
+
+def test_duplicate_row_records_fixed_reason_and_no_rows(monkeypatch):
+    cases, records = _partial_records(monkeypatch)
+    duplicate = _source_row()
+
+    result = cases.collect_my_cases(lambda _: (2, [duplicate, duplicate]), lambda: None)
+
+    assert result == {"partial": True, "rows": []}
+    assert records == [("my_cases.list_partial", {
+        "level": "WARNING", "operation": "my_cases", "my_cases_selection": "list",
+        "my_cases_partial_reason": "duplicate_row", "my_cases_total": 2,
+        "my_cases_admitted": 1, "my_cases_rows": 0, "my_cases_pages": 1,
+        "my_cases_years_incomplete": False})]
+
+
+def test_audit_picker_partial_diagnostic_keeps_selection_enum(monkeypatch):
+    cases, records = _partial_records(monkeypatch)
+
+    result = cases.collect_my_cases(
+        lambda _: (2, [_source_row()]), lambda: None, selection="audit_program")
+
+    assert result == {"partial": True, "rows": []}
+    assert records[0][1]["my_cases_selection"] == "audit_program"
+    assert records[0][1]["my_cases_partial_reason"] == "total_mismatch"
+
+
+def test_incomplete_years_record_years_incomplete_reason(monkeypatch):
+    cases, records = _partial_records(monkeypatch)
+
+    def enrich(rows, _cancel):
+        for row in rows:
+            row["_case_tax_year"] = "2025"
+        return False
+
+    result = cases.collect_my_cases(lambda _: (1, [_source_row()]), lambda: None, enrich)
+
+    assert result["partial"] is True
+    assert records == [("my_cases.list_partial", {
+        "level": "WARNING", "operation": "my_cases", "my_cases_selection": "list",
+        "my_cases_partial_reason": "years_incomplete", "my_cases_total": 1,
+        "my_cases_admitted": 1, "my_cases_rows": 1, "my_cases_pages": 1,
+        "my_cases_years_incomplete": True})]
+
+
+def test_complete_case_list_records_no_partial_diagnostic(monkeypatch):
+    cases, records = _partial_records(monkeypatch)
+
+    result = cases.collect_my_cases(lambda _: (1, [_source_row()]), lambda: None)
+
+    assert result["partial"] is False
+    assert records == []
+
+
 def test_processing_period_code_projects_year_and_skips_absent_forms():
     cases = importlib.import_module("spt_desktop.my_cases")
 

@@ -11,6 +11,7 @@ from coretax_browser import CaptureCancelled
 from coretax_portal_request import (CORETAX_BROWSER_REQUEST_ABORTABLE, CORETAX_SESSION_PREFIX,
                                     dispose_owned_document)
 from coretax_transport import system_ca_manager
+from . import diagnostics
 from .auth import AuthBlocked, CORETAX_ORIGIN, CoretaxAuthorizeUnavailable, authenticate_owned
 from .interaction import (
     AUDIT_PROGRAM_CASE_STEP, MY_CASE_PAGE_LIMIT, MY_CASE_PAGE_SIZE, MY_CASE_PICKER_ROUTES,
@@ -355,18 +356,25 @@ def collect_my_cases(read_page, check_cancel, enrich_page=None, *, selection=Non
     seen_ids = set()
     total = None
     years_complete = True
+    reason = None
+    pages = 0
+    admitted_count = 0
     for first in range(0, MY_CASE_PAGE_LIMIT * MY_CASE_PAGE_SIZE, MY_CASE_PAGE_SIZE):
         check_cancel()
         page_total, data = read_page(first)
         check_cancel()
         if not _valid_case_list_page(page_total, data, first):
             raise MyCasesError('Invalid case list page')
+        pages += 1
         if total is not None and total != page_total:
+            reason = 'total_changed'
             break
         total = page_total
         admitted, page_numbers, page_ids, duplicate = _admit_case_page(
             data, seen_numbers, seen_ids)
+        admitted_count += len(page_ids)
         if duplicate:
+            reason = 'duplicate_row'
             break
         eligible = _eligible_cases(admitted, selection)
         if enrich_page is not None and eligible:
@@ -376,9 +384,25 @@ def collect_my_cases(read_page, check_cancel, enrich_page=None, *, selection=Non
         rows.extend(_project_admitted_page(eligible, selection))
         seen_numbers.update(page_numbers)
         seen_ids.update(page_ids)
-        if len(seen_ids) == total or len(data) < MY_CASE_PAGE_SIZE:
+        if len(seen_ids) == total:
             break
-    return {'partial': len(seen_ids) != total or not years_complete, 'rows': rows}
+        if len(data) < MY_CASE_PAGE_SIZE:
+            reason = 'total_mismatch'
+            break
+    else:
+        reason = 'page_limit'
+    partial = len(seen_ids) != total or not years_complete
+    if partial:
+        # Counts and one fixed stop reason only; never NPWP, names or case numbers.
+        diagnostics.record('my_cases.list_partial', level='WARNING', operation='my_cases',
+                           my_cases_selection='list' if selection is None else selection,
+                           my_cases_partial_reason=reason or 'years_incomplete',
+                           my_cases_total=total if type(total) is int else 0,
+                           my_cases_admitted=admitted_count,
+                           my_cases_rows=len(rows),
+                           my_cases_pages=pages,
+                           my_cases_years_incomplete=not years_complete)
+    return {'partial': partial, 'rows': rows}
 
 
 def _reject_json_constant(_):
