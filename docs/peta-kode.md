@@ -50,7 +50,8 @@ For `Class.method`, find the class and method definitions in that file.
 [Entry points](#1-start-from-the-correct-entry-point) ·
 [Export flow](#2-follow-one-export-job) ·
 [Script catalog, path-sensitive consumers and relocation history](#ownership-index-script-catalog-and-path-sensitive-consumers) ·
-[Evidence formats](#4-recognize-the-evidence-being-read)
+[Evidence formats](#4-recognize-the-evidence-being-read) ·
+[File placement and relocation criteria](pengembangan.md#repository-structure-and-file-placement)
 
 <a id="1-mulai-dari-pintu-masuk-yang-benar"></a>
 ## 1. Start from the correct entry point

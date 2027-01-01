@@ -9,7 +9,7 @@ Version/lock policy is in the [Python policy](python-314.md); distribution
 verification is in [CI and release](ci-dan-rilis.md#memverifikasi-artifact).
 
 **For the authorized work mentioned in [AGENTS.md](../AGENTS.md#verification),
-pytest, product imports, native/Tk/browser fixtures, source/frozen self-tests, builds and EXE execution run only on GitHub runners.** Local machines are used for editing and checking
+pytest, product imports, native GUI/browser fixtures, source/frozen self-tests, builds and EXE execution run only on GitHub runners.** Local machines are used for editing and checking
 source/docs/AST and hashes/metadata. Those checks do not prove runtime
 behavior. The runner command examples below do not change this execution boundary.
 
@@ -18,13 +18,118 @@ behavior. The runner command examples below do not change this execution boundar
 
 To prepare changes, use an editor, Git, and repository access. The GitHub CLI
 `gh` with repository access can be used to read PRs/runs and request dispatches.
-The Windows x64 runner verifies the Tk GUI, Edge, Credential Manager, Known Folders, Job
-Objects, and the frozen executable; the Linux runner runs the portable subset. Intranet
+The Windows x64 runner verifies Qt, legacy Tk fixtures, Edge, Credential Manager,
+Known Folders, Job Objects, and the frozen executable. The Linux runner runs the portable subset. Intranet
 access or a Coretax account is not needed for synthetic development.
 
 Use the `production` CPython x64/GIL profile and the uv pin in the [version table](python-314.md#versi-yang-didukung). The command examples below follow that pin; when upgrading the toolchain, match the examples to `runtime.py`. Do not use `latest`, a minor-only version, or system Python in place of the pin.
 
 Clone the repository and create a change branch from an updated `main`. Names like `fix/checkpoint-scope` or `feat/export-layout` explain the intent well enough. Do not move browser profiles, JSON captures, real workbooks, or credentials into the checkout. Keep data and test workspaces in separate directories.
+
+## Repository structure and file placement
+
+Keep existing paths and entry points stable. Use this tree to choose a home for
+new work and the [task index](peta-kode.md#task-index) to find an existing owner.
+
+```text
+repository/
+  AGENTS.md, README.md, GLOSSARY.md    Repository rules, setup, and terminology
+  run.cmd, coretax.py                CLI launcher and entry point
+  spt_qt.py, build_desktop.py         Default desktop launcher and Windows build
+  spt_gui.py                         Legacy Tk launcher
+  coretax_mpn_export.py              Domain and role naming for shared product code
+  spt_desktop/
+    qt_app.py, qt_workspace.py       Qt orchestration and widgets
+    app.py                          Legacy Tk UI and shared preferences
+    controller.py, worker.py        Job lifecycle and owned worker dispatch
+    faktur_checkpoint.py            Feature and role naming for desktop code
+    runtime.py, diagnostics.py       Worker resource allowlist and diagnostic mirror
+  resources/ui/id-ID.xml             Desktop presentation copy compiled into the EXE
+  tests/
+    test_corporate_l7_projection.py  Discoverable domain behavior test
+    support/
+      pph21_projection_fixture.py   Shared synthetic builder
+    fixtures/
+      pph21_format.xlsx              Static synthetic input
+  scripts/                          CI helpers, maintenance, and benchmarks
+  .github/workflows/                 Hosted workflow entry points
+  locks/                            Locked dependencies
+  pyproject.toml, ruff.toml, .coveragerc  Pytest/mypy, lint, and coverage owners
+  docs/
+    peta-kode.md                     Task lookup
+    contracts/, agents/             Current rules and contributor procedures
+    audits/, superpowers/           Historical evidence and plans
+```
+
+### Extend an owner or extract one responsibility
+
+Extend the existing module when the same rules and callers change together.
+Use domain and role names such as `coretax_mpn_export.py` or
+`faktur_checkpoint.py`. Keep the public entry point easy to find and group
+private helpers with the types and refusal paths they serve. Avoid generic
+`utils.py`, splits based on line count, empty packages, and forwarding layers
+that add no boundary.
+
+Match source and test vocabulary. For example, add an L7 projection case to
+[`tests/test_corporate_l7_projection.py`](../tests/test_corporate_l7_projection.py),
+which covers
+[`coretax_corporate_projection_l7.py:project_l7`](../coretax_corporate_projection_l7.py).
+Use the [shared test fixture guidance](#shared-test-fixtures) when the case needs
+reusable synthetic inputs.
+
+Extract a sibling module when it owns a distinct responsibility with inputs
+and results you can test independently. For example, a future EWS proposal
+could put local file eligibility and fingerprint checks in
+`spt_desktop/kkp_ews_preflight.py`. Keep verified case binding, consent, Stop,
+revalidation, and dispatch order in the
+[`run_kkp_ews_upload`](../spt_desktop/kkp_ews.py) workflow. Follow the
+[EWS upload contract](contracts/kkp-ews.md#upload-kkp-ews) for those boundaries.
+
+Keep orchestration in the entry point or owned worker. Keep browser I/O and
+GUI objects out of projection, and preserve the separate
+[output gates](contracts/output.md#output-contract). For import changes, trace
+both launchers through package initializers. Preserve lazy imports and keep
+Playwright and openpyxl in the owned worker under the
+[desktop isolation contract](contracts/desktop.md#gui-and-worker-isolation).
+Verify the Tk and shared controller roots with
+[`test_desktop_import_boundary.py`](../tests/test_desktop_import_boundary.py).
+Review the Qt chain as well and verify it through the
+[hosted Qt package checks](ci-dan-rilis.md#qt-windows-package).
+
+### Evidence required before proposing a move
+
+[#605](https://github.com/cepeter-job/spt-downloader/issues/605) stopped the
+relocation pilots and left the remaining modules flat. Before proposing any
+move, measure **three real maintenance tasks** against a recorded `main`
+revision. For each task, record files read and changed together, owners
+inspected, import fan-in and cycles, dynamic imports, duplicated rules, and
+path-dependent resources. Compare leaving the files in place, extracting one
+responsibility, and creating a domain package. Consider a package such as
+`spt_desktop/ews/` only when several responsibilities evolve independently
+and the measurements favor it. Never put a package beside a module with the
+same import name. A repository-wide `src/` layout needs a separate design for
+`run.cmd`, source launches, worker bootstrap, and frozen builds.
+
+Get separate approval for any move. Limit each move PR to one responsibility
+and keep behavior changes separate.
+The proposal must cover:
+
+- **Compatibility and rollback:** Map old paths and symbols to new ones.
+  Check public imports, re-exports, dynamic imports, monkeypatch targets,
+  entry points, `__file__`-relative resources, and Windows paths. Explain how
+  callers stay compatible and how to revert the move.
+- **Path-sensitive checks:** Use the
+  [consumer table](peta-kode.md#ownership-index-script-catalog-and-path-sensitive-consumers)
+  to check `WORKER_FILES`, `_RUNTIME_RESOURCE_NAMES`, `build_desktop.BUILD_DATA`,
+  `scripts/ci_runtime.py`, packaged resource paths, and self-test fingerprints.
+  Map test node IDs, portable membership, shard inventory and
+  weights, offline selectors, coverage floors, ratchet keys, mypy paths, and
+  documentation links. Account for every remap without weakening thresholds.
+- **Hosted parity:** Compare test inventory and outcomes, import checks, Windows
+  packaging, source/frozen self-tests, and artifact readback for the exact
+  before/after revisions. Repeat the same maintenance tasks against the proposed
+  layout. Reject or revert a move that loses a gate, breaks compatibility, or
+  fails to show a maintenance benefit.
 
 <a id="pemilik-konfigurasi-tooling"></a>
 ## Tooling configuration owners
@@ -115,8 +220,10 @@ Managed Python avoids dependence on the old Windows Python installer. `--no-bin`
 
 `setup.cmd` is the user CLI setup path and installs runtime dependencies. That script checks the exact `uv` version and then rebuilds the checkout-specific `.venv`; do not store work or data inside `.venv`. For development use `locks/test.txt`; for packaging use `locks/build.txt`. The build lock also provides test dependencies. Lock changes are described in the [Python policy](python-314.md#memperbarui-dependensi-dan-lock).
 
-Automated Tk and GUI checks without an account use the suite fixtures and the
-[source/frozen self-test](#membuat-executable-windows).
+Automated desktop checks use synthetic fixtures. For Qt tests, sync
+`locks/desktop-qt-windows.txt` alongside `locks/test.txt`, as the
+[Windows Qt desktop workflow](../.github/workflows/desktop-qt.yml) does.
+See the [source/frozen self-test](#membuat-executable-windows) for packaging.
 
 <a id="pengujian-lokal"></a>
 
@@ -134,7 +241,7 @@ $SptTestTemp = Join-Path $env:RUNNER_TEMP "spt-pytest-reference"
 ```
 
 The portable workload gives early feedback. The Windows workload without `--ci-shard`
-runs the full suite, including portable logic, then real browser/Tk/native where
+runs the full suite, including portable logic, then real browser/GUI/native where
 the tests require it; fixtures and payloads remain synthetic.
 The Windows example above is the serial form. Regular CI gives each
 runner its own `--ci-shard` position (`0/12` through `11/12`), together with `--ci-manifest`, then
@@ -159,9 +266,9 @@ full suite:
 
 | Layer | Proves | Evidence limit |
 | --- | --- | --- |
-| Portable tests | Scope, literal values, export, protocol, synthetic runtime, and logic with no native requirement. | Does not prove Edge, Tk, Credential Manager, or actual Windows processes. |
+| Portable tests | Scope, literal values, export, protocol, synthetic runtime, and logic with no native requirement. | Does not prove Edge, native GUI, Credential Manager, or actual Windows processes. |
 | Browser fixture | Playwright drives Edge on controlled local HTML/responses; selectors, pagination and binding are tested. | Does not prove the current intranet portal layout. |
-| Windows GUI/native | Tk behavior, Known Folders, junctions, locks, child processes, and lifecycle per the test cases. | Does not prove real credentials/accounts. |
+| Windows GUI/native | Qt and legacy Tk behavior, Known Folders, junctions, locks, child processes, and lifecycle per the test cases. | Does not prove real credentials/accounts. |
 | Source self-test | The GUI and source resources open, controls are available, Known Folders resolve. | Does not install the worker or fetch real Coretax data. |
 | Frozen self-test | The packaged executable opens and contains the required resources and `uv`. | Does not replace runtime/bootstrap and live portal acceptance. |
 | Authorized manual acceptance | The flow on the actual machine, browser, portal and Excel within the agreed scope. | Applies to the inspected build, time, account and scope. |
@@ -195,13 +302,15 @@ is unavailable. The Windows layer is still run by the Windows job on CI.
 <a id="membuat-executable-windows"></a>
 ### Building the Windows executable
 
-On a Windows runner, sync the build lock, check the source GUI, then build the
-production executable:
+On the production Windows runner, sync the build locks, record build identity,
+check the source GUI, then build the executable. `PYTHON_VERSION` comes from the
+workflow matrix:
 
 ```powershell
-uv pip sync --python .venv/Scripts/python.exe --require-hashes --only-binary :all: locks/build.txt
-.venv/Scripts/python.exe spt_gui.py --self-test --report "$env:RUNNER_TEMP/source-selftest.json"
-.venv/Scripts/python.exe build_desktop.py --python-profile production --output dist
+uv pip sync --python .venv/Scripts/python.exe --require-hashes --only-binary :all: locks/build.txt locks/desktop-qt-windows.txt
+.venv/Scripts/python.exe -m scripts.ci_artifact build-info . --python-version "$env:PYTHON_VERSION"
+.venv/Scripts/python.exe spt_qt.py --self-test --report "$env:RUNNER_TEMP/source-selftest.json"
+.venv/Scripts/python.exe build_desktop.py --python-profile production --output dist --source-report "$env:RUNNER_TEMP/source-selftest.json"
 ```
 
 `build_desktop.py` checks the platform/interpreter/toolchain, builds the windowed executable, and runs the frozen `--self-test`. The build must fail if the GUI, worker resources, `uv` bundle, or self-test checks do not match. Tests/build do not use real accounts. The `dist` folder and temporary output do not enter version control.
@@ -243,10 +352,13 @@ CI still selects workloads based on changed paths.
 Before asking for a PR merge:
 
 1. Read the [architecture](arsitektur.md) in the changed area and preserve the [LICENSE](../LICENSE).
-2. Run verification through CI; browser/Tk/native changes require Windows evidence. Toolchain changes require the production-profile suite and build, plus evidence of new/reused worker installation. Wait for the combined **Windows tests and dependency audit** check, other required checks such as **CodeQL**, and the required review on the PR revision to be merged. Save the run link and relevant head/merge identity, attempt, and artifact.
+2. Run verification through CI; browser/GUI/native changes require Windows evidence. Toolchain changes require the production-profile suite and build, plus evidence of new/reused worker installation. Wait for the combined **Windows tests and dependency audit** check, other required checks such as **CodeQL**, and the required review on the PR revision to be merged. Save the run link and relevant head/merge identity, attempt, and artifact.
 3. Update documentation if commands, output, runtime, resources, or contracts change.
 4. Run `git diff --check`, `git status --short`, and review the diff. Also review `git diff --cached --name-only` and the staged content before pushing.
 5. Make sure no real NPWP, capture JSON, workbook/PDF, cookies, secret logs, profiles, environments, private certificates, or tokens are in the change.
+6. When an owner, behavior test, contract heading, or condition for expanding
+   the search changes, update the affected [task route](peta-kode.md#task-index)
+   and check its links and symbols.
 
 `main` is the integration branch for CLI and desktop. After a PR merges and the intended commit/artifact is verified, delete only change branches that are integrated and no longer used. Do not delete branches with unique commits, that are the base of an active PR, or that hold someone else's work. Branch protection status is a separate GitHub setting; the presence of a workflow does not automatically enable rulesets.
 
@@ -261,13 +373,15 @@ Avoid parallelizing browsers that share a session or raising pytest worker count
 <a id="fixture-pengujian-bersama"></a>
 ## Shared test fixtures
 
-Helpers used across test modules live in `tests/support_*.py`, not
-`test_*.py`. Use the appropriate owner: synthetic run data, PDF evidence, templates,
-browser protocol, build reports, or GUI. Support modules contain no tests that are
-collected and do not open a browser, connection, or window when imported.
+Keep single-use fixtures in their test module. Put new shared synthetic builders
+in `tests/support/` after checking their consumers' imports. Extend an existing
+`tests/support_*.py` owner in place when it already owns the same behavior.
+Use `tests/fixtures/` for static synthetic inputs. Keep `test_*.py` filenames
+unique and avoid new imports between test modules. Support modules contain no
+collected tests and open no browser, connection, or window on import.
 When moving a helper without behavior optimization, preserve the original scope and teardown;
 do not move local autouse guards to the whole suite. Data modules must not
-pull in Tk or Playwright dependencies just because a GUI helper uses the same
+pull in GUI or Playwright dependencies just because a GUI helper uses the same
 data.
 
 For synthetic browser optimization, measure setup, execution and teardown together.
