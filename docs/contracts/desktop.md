@@ -398,8 +398,12 @@ status partial or unverified and block KKP. The workbook must have the reviewed
 purchase/sales sheet order, fixed source headers, bounded source filenames,
 writer-consistent match statuses and scope-consistent rows.
 
-**Buat KKP Konsolidasi** sits below **Download SPT**, beside **Unduh detail faktur**.
-**Download KKP EWS** starts the next row. Consolidation is red and disabled until
+**Download KKP EWS** sits below **Download SPT**, beside **Unduh detail faktur**.
+**Buat KKP Konsolidasi** starts the next row beside the upcoming-feature
+placeholder card **Mapping KKP Konsolidasi ke KKP EWS** (**Fitur yang akan
+datang**). Arrow labels connect the visible flow SPT -> MPN -> Detil Faktur ->
+KKP EWS -> KKP Konsolidasi -> Mapping KKP Konsolidasi ke KKP EWS. Consolidation
+is red and disabled until
 the reader verifies full SPT coverage, matching resume-index rows when present,
 a complete MPN workbook with matching manifest digest, and complete verified
 Faktur audit/workbook coverage for the selected taxpayer-year. It is green when

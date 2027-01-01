@@ -9,6 +9,13 @@ QFrame[panel="scope"], QFrame[panel="download"], QFrame[panel="output"],
 QFrame[panel="dock"] {
     background: #ffffff; border: 1px solid #d1dae7; border-radius: 8px;
 }
+QFrame[panel="placeholder"] {
+    background: #f8fafc; border: 1px dashed #8699af; border-radius: 8px;
+}
+QWidget#workspaceShell QFrame[panel="placeholder"] QLabel { color: #48627e; }
+QWidget#workspaceShell QLabel[role="flowArrow"] {
+    color: #48627e; font-size: 12px; font-weight: bold;
+}
 QFrame[panel="download"][resultStatus="receipt"],
 QFrame[panel="download"][resultStatus="complete"] { border-color: #83cbae; }
 QFrame[panel="download"][resultStatus="partial"] { border-color: #d4a34a; }

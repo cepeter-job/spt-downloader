@@ -34,6 +34,8 @@ def _check_layout(application, window):
     cards = window.columns.itemAt(0).widget()
     wide = (window.isVisible() and window.folder_panel.x() > cards.x()
             and set(window.download_cards) == {'spt', 'mpn', 'consolidation', 'faktur', 'kkp_ews'}
+            and set(window.placeholder_cards) == {'mapping'}
+            and [arrow.text() for arrow in window.flow_arrows.values()] == ['→', '↓', '←', '↓', '→']
             and not window.tool_buttons['consolidation'].isEnabled()
             and not window.stop_button.isVisible())
     window.resize(690, 580)

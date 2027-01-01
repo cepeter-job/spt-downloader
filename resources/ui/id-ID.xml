@@ -879,6 +879,8 @@ Seluruh capture dan checkpoint job terpilih akan dihapus secara permanen. Hasil 
   <string id="workspace.tool.consolidation">KKP Konsolidasi</string>
   <string id="workspace.tool.faktur">Detail faktur</string>
   <string id="workspace.tool.kkp_ews">KKP EWS</string>
+  <string id="workspace.tool.mapping_kkp_ews">Mapping KKP Konsolidasi ke KKP EWS</string>
+  <string id="workspace.tool.mapping_kkp_ews.coming_soon">Fitur yang akan datang</string>
   <string id="workspace.tool.spt.description">PPh 21/26, Unifikasi, PPN, dan PPh Badan</string>
   <string id="workspace.tool.consolidation.description">SPT, MPN, faktur terverifikasi.</string>
   <string id="workspace.tool.consolidation.hint">Memerlukan SPT terbaru dari daftar SPT Dilaporkan, MPN lengkap, serta Audit Faktur dan Faktur Gabungan yang terverifikasi. Jalankan Download SPT, Download MPN, dan Unduh detail faktur hingga COMPLETE.</string>

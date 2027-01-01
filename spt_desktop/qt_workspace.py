@@ -14,9 +14,9 @@ from .ui_style import load_workspace_styles
 DOWNLOADS = (
     ('spt', 'workspace.tool.spt', 'action.start'),
     ('mpn', 'tools.mpn.compact', 'tools.mpn'),
-    ('consolidation', 'workspace.tool.consolidation', 'tools.consolidation'),
-    ('faktur', 'workspace.tool.faktur', 'tools.faktur'),
     ('kkp_ews', 'workspace.tool.kkp_ews', 'tools.kkp_ews'),
+    ('faktur', 'workspace.tool.faktur', 'tools.faktur'),
+    ('consolidation', 'workspace.tool.consolidation', 'tools.consolidation'),
 )
 EDITORS = (
     ('kkp', 'tools.kkp'), ('audit_program', 'tools.audit_program'),
@@ -168,6 +168,8 @@ class _WorkspaceLayout:
                 panel.layout().setContentsMargins(12, 8, 12, 8)
         if self.upload_notice is not None:
             self.upload_notice.setVisible(not compact)
+        self._download_cards_layout.setHorizontalSpacing(4 if compact else 8)
+        self._download_cards_layout.setVerticalSpacing(3 if compact else 6)
         for key, (heading, details) in self._download_content.items():
             card = self.download_cards[key].layout()
             button = self.tool_buttons[key]
@@ -231,9 +233,15 @@ class _WorkspaceTools:
         layout.addWidget(_layout_label('workspace.downloads', 'sectionHeading'))
         cards = QGridLayout()
         cards.setSpacing(8)
+        self._download_cards_layout = cards
         self.tool_buttons, self.badges, self.download_cards = {}, {}, {}
         self._download_content = {}
-        for index, (key, caption, label) in enumerate(row for row in DOWNLOADS if row[0] in self.actions):
+        card_positions = {
+            'spt': (0, 0), 'mpn': (0, 2),
+            'kkp_ews': (2, 0), 'faktur': (2, 2),
+            'consolidation': (4, 0),
+        }
+        for key, caption, label in (row for row in DOWNLOADS if row[0] in self.actions):
             card = _panel('download')
             content = QVBoxLayout(card)
             content.setContentsMargins(14, 12, 14, 12)
@@ -270,9 +278,46 @@ class _WorkspaceTools:
             self.download_cards[key] = card
             self.tool_buttons[key] = button
             self._download_content[key] = (heading, details)
-            row, column = divmod(index, 2)
+            row, column = card_positions.get(key, (0, 0))
             cards.addWidget(card, row, column)
-        if self.tool_buttons:
+        self.placeholder_cards = {}
+        placeholder = _panel('placeholder')
+        placeholder_layout = QVBoxLayout(placeholder)
+        placeholder_layout.setContentsMargins(14, 12, 14, 12)
+        placeholder_layout.setSpacing(6)
+        placeholder_title = _layout_label('workspace.tool.mapping_kkp_ews', 'heading')
+        font = placeholder_title.font()
+        font.setPointSizeF(font.pointSizeF() + 2)
+        placeholder_title.setFont(font)
+        placeholder_layout.addWidget(placeholder_title)
+        placeholder_layout.addWidget(
+            _layout_label('workspace.tool.mapping_kkp_ews.coming_soon', 'caption'))
+        placeholder_layout.addStretch(1)
+        self.placeholder_cards['mapping'] = placeholder
+        cards.addWidget(placeholder, 4, 2)
+        self.flow_arrows = {}
+        for source, target, symbol, row, column, vertical in (
+                ('spt', 'mpn', '→', 0, 1, False),
+                ('mpn', 'faktur', '↓', 1, 2, True),
+                ('faktur', 'kkp_ews', '←', 2, 1, False),
+                ('kkp_ews', 'consolidation', '↓', 3, 0, True),
+                ('consolidation', 'mapping', '→', 4, 1, False)):
+            if source not in self.tool_buttons:
+                continue
+            if target != 'mapping' and target not in self.tool_buttons:
+                continue
+            arrow = plain_label(symbol, wrap=False)
+            arrow.setProperty('role', 'flowArrow')
+            arrow.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            if vertical:
+                arrow.setFixedHeight(16)
+            else:
+                arrow.setMinimumWidth(24)
+            self.flow_arrows[(source, target)] = arrow
+            cards.addWidget(arrow, row, column)
+        if self.tool_buttons or self.placeholder_cards:
+            cards.setColumnStretch(0, 1)
+            cards.setColumnStretch(2, 1)
             layout.addLayout(cards)
         self.editor_buttons = {}
         editors = QGridLayout()

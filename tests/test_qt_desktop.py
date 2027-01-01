@@ -1194,8 +1194,10 @@ def test_qt_update_lookup_failure_is_silent_and_retries_the_next_day(qt, tmp_pat
 def test_layout_b_reflows_and_keeps_stop_visible(qt):
     from PySide6.QtCore import Qt
     from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QLabel
 
     from spt_desktop.qt_workspace import WorkspaceWindow
+    from spt_desktop.ui_copy import copy_text
     from spt_desktop.workspace_scope import WorkspaceCase
 
     ui = Path(__file__).resolve().parents[1] / 'resources' / 'ui'
@@ -1234,9 +1236,23 @@ def test_layout_b_reflows_and_keeps_stop_visible(qt):
         assert window.tool_buttons['spt'].property('role') == 'download'
         consolidate = window.download_cards['consolidation']
         assert consolidate.x() == window.download_cards['spt'].x()
-        assert consolidate.y() == window.download_cards['faktur'].y()
-        assert consolidate.y() > window.download_cards['spt'].y()
-        assert window.download_cards['kkp_ews'].y() > consolidate.y()
+        assert consolidate.y() > window.download_cards['kkp_ews'].y()
+        assert window.download_cards['kkp_ews'].y() > window.download_cards['spt'].y()
+        assert window.download_cards['kkp_ews'].y() == window.download_cards['faktur'].y()
+        assert window.download_cards['faktur'].x() > window.download_cards['kkp_ews'].x()
+        placeholder = window.placeholder_cards['mapping']
+        assert placeholder.x() > consolidate.x()
+        assert placeholder.y() == consolidate.y()
+        assert copy_text('workspace.tool.mapping_kkp_ews') in [
+            label.text() for label in placeholder.findChildren(QLabel)]
+        assert copy_text('workspace.tool.mapping_kkp_ews.coming_soon') in [
+            label.text() for label in placeholder.findChildren(QLabel)]
+        assert list(window.flow_arrows) == [
+            ('spt', 'mpn'), ('mpn', 'faktur'), ('faktur', 'kkp_ews'),
+            ('kkp_ews', 'consolidation'), ('consolidation', 'mapping'),
+        ]
+        assert [arrow.text() for arrow in window.flow_arrows.values()] == [
+            '→', '↓', '←', '↓', '→']
         assert not window.tool_buttons['consolidation'].isEnabled()
         assert not window.stop_button.isVisible()
         badge = window.badges['spt']
