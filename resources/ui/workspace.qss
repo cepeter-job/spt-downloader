@@ -16,11 +16,15 @@ QFrame[panel="upload"] {
     background: #fff7e5; border: 1px solid #d4a34a; border-radius: 8px;
 }
 QFrame[panel="upload"] QLabel { color: #693e00; }
-/* Geometry only: the qt-material base owns colors and borders, the workspace
-   contracts own button and combo metrics. */
+/* Geometry only: the qt-material base owns colors and border styling, the
+   workspace layout contracts own control metrics (1px control borders, no
+   list padding). */
 QWidget#workspaceShell QPushButton, QWidget#workspaceShell QComboBox {
     padding: 5px 9px;
+    border-width: 1px;
 }
+QWidget#workspaceShell QLineEdit { padding: 4px; border-width: 1px; }
+QWidget#workspaceShell QListWidget { border-width: 0px; padding: 0px; }
 QWidget#workspaceShell QPushButton[role="download"] {
     background: #0b66b4; color: #ffffff; border-color: #0b66b4; font-weight: bold;
 }

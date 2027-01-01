@@ -2773,6 +2773,8 @@ def test_workspace_qss_is_scoped_to_domain_rules():
         assert removed not in qss
     for kept in (
             'padding: 5px 9px;',
+            'border-width: 1px;',
+            'QListWidget { border-width: 0px; padding: 0px; }',
             'QPushButton[role="download"]',
             'QPushButton[role="consolidation"]',
             'QPushButton[role="generator"]',
