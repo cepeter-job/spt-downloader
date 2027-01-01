@@ -1318,6 +1318,25 @@ def _unlink_local_marker(marker: Path) -> None:
         _log_local_draft_cleanup_failed()
 
 
+def _read_local_payload(path: Path, marker: Path):
+    marker_token = _local_marker_token(marker)
+    if marker_token is _LOCAL_MARKER_ERROR:
+        raise AuditDraftError('file')
+    try:
+        with path.open('rb') as stream:
+            payload = stream.read(_LOCAL_DRAFT_MAX_BYTES + 1)
+    except FileNotFoundError:
+        if marker_token is not None:
+            _unlink_local_marker(marker)
+        return None
+    if marker_token is not None:
+        if marker_token in ('obsolete', hashlib.sha256(payload).hexdigest()):
+            clear_local_draft(path)
+            return None
+        _unlink_local_marker(marker)
+    return payload
+
+
 def clear_local_draft(path: Path) -> None:
     """Remove one recovery draft; if removal fails mark it non-replayable."""
     path = Path(path)
@@ -1351,23 +1370,9 @@ def load_local_draft(path: Path, *, npwp, year, case_number, catalog=None):
     scope = _local_scope(npwp, year, case_number)
     entries = load_bundled_catalog() if catalog is None else catalog
     path = Path(path)
-    marker = _local_obsolete_marker(path)
-    marker_token = _local_marker_token(marker)
-    if marker_token is _LOCAL_MARKER_ERROR:
-        raise AuditDraftError('file')
-    try:
-        with path.open('rb') as stream:
-            payload = stream.read(_LOCAL_DRAFT_MAX_BYTES + 1)
-    except FileNotFoundError:
-        if marker_token is not None:
-            _unlink_local_marker(marker)
+    payload = _read_local_payload(path, _local_obsolete_marker(path))
+    if payload is None:
         return None
-    if marker_token is not None:
-        digest = hashlib.sha256(payload).hexdigest()
-        if marker_token in ('obsolete', digest):
-            clear_local_draft(path)
-            return None
-        _unlink_local_marker(marker)
     if len(payload) > _LOCAL_DRAFT_MAX_BYTES:
         raise AuditDraftError('size')
     try:
