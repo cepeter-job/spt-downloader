@@ -41,6 +41,7 @@ _STOP_TEXT = {
 _ERRORS = frozenset({
     'case', 'version', 'purpose', 'period', 'papers', 'position', 'code', 'position_format',
     'mapping', 'duplicate', 'document', 'detail', 'size', 'text', 'uraian', 'conflict',
+    'recovery',
 })
 
 
@@ -980,7 +981,9 @@ class AuditProgramDialog(_AuditLayout, _AuditRows, _AuditRowEditors, _AuditLocal
             prompt.open()
 
     def _finish_write(self, phase, status, code):
-        if phase is Phase.POSTING and status != 'COMPLETE':
+        if phase is Phase.POSTING and (
+                status == 'BLOCKED'
+                or (status == 'CANCELLED' and not self._write_confirmed)):
             clear_local_draft_markers(self.local_draft_path)
         if status == 'COMPLETE' and phase is Phase.POSTING:
             self._baseline = self._post

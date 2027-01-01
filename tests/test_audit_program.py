@@ -1069,6 +1069,7 @@ def test_clear_local_draft_marks_unremovable_file_obsolete_and_blocks_replay(
     assert path.exists()
     marker = path.with_name(path.name + '.obsolete')
     assert marker.exists()
+    assert marker.read_text(encoding='utf-8').strip().startswith('obsolete:stat:')
     assert load_local_draft(path, **scope) is None
 
     save_local_draft(path, draft(), **scope)
@@ -1133,9 +1134,67 @@ def test_save_refuses_unbound_marker_before_replacing_bytes(tmp_path, monkeypatc
     updated = replace(
         original,
         positions=(replace(original.positions[0], procedure='New save'),))
-    with pytest.raises(AuditDraftError, match='file'):
+    with pytest.raises(AuditDraftError, match='recovery'):
         save_local_draft(path, updated, **scope)
     assert path.read_bytes() == previous_bytes
+
+
+@pytest.mark.parametrize('raw_marker', [
+    '', 'unknown', 'pending:', 'obsolete:', 'obsolete:stat:123',
+    'pending:stat:abc:1', 'sha256:abc', 'pending:stat:1:2 extra',
+])
+def test_malformed_marker_preserves_bytes_and_refuses_replay_or_save(
+        tmp_path, raw_marker):
+    from dataclasses import replace
+
+    from spt_desktop.audit_program import (
+        AuditDraftError, _local_obsolete_markers, load_local_draft,
+        local_draft_path, save_local_draft,
+    )
+
+    scope = {'npwp': '0000000000000000', 'year': '2025', 'case_number': 'SYN-A'}
+    path = local_draft_path(tmp_path, **scope)
+    original = draft()
+    save_local_draft(path, original, **scope)
+    marker = _local_obsolete_markers(path)[0]
+    marker.write_text(raw_marker + '\n', encoding='utf-8')
+    previous_bytes = path.read_bytes()
+    with pytest.raises(AuditDraftError, match='recovery'):
+        load_local_draft(path, **scope)
+    assert path.read_bytes() == previous_bytes
+    updated = replace(
+        original,
+        positions=(replace(original.positions[0], procedure='Refused save'),))
+    with pytest.raises(AuditDraftError, match='recovery'):
+        save_local_draft(path, updated, **scope)
+    assert path.read_bytes() == previous_bytes
+    assert marker.exists()
+
+
+def test_save_refuses_pending_marker_and_retains_original_bytes(tmp_path):
+    from dataclasses import replace
+
+    from spt_desktop.audit_program import (
+        AuditDraftError, _local_obsolete_markers, load_local_draft,
+        local_draft_path, mark_local_draft_posting, save_local_draft,
+    )
+
+    scope = {'npwp': '0000000000000000', 'year': '2025', 'case_number': 'SYN-A'}
+    path = local_draft_path(tmp_path, **scope)
+    original = draft()
+    save_local_draft(path, original, **scope)
+    assert mark_local_draft_posting(path)
+    markers = _local_obsolete_markers(path)
+    previous_bytes = path.read_bytes()
+    updated = replace(
+        original,
+        positions=(replace(original.positions[0], procedure='Blocked by pending'),))
+    with pytest.raises(AuditDraftError, match='recovery'):
+        save_local_draft(path, updated, **scope)
+    assert path.read_bytes() == previous_bytes
+    assert all(marker.exists() for marker in markers)
+    with pytest.raises(AuditDraftError, match='recovery'):
+        load_local_draft(path, **scope)
 
 
 def test_bound_obsolete_marker_does_not_delete_newer_save(tmp_path, monkeypatch):
@@ -1178,15 +1237,15 @@ def test_bound_obsolete_marker_does_not_delete_newer_save(tmp_path, monkeypatch)
     assert loaded == updated
 
 
-def test_denied_replacement_keeps_markers_protecting_previous_generation(
+def test_denied_replacement_keeps_obsolete_markers_protecting_previous_generation(
         tmp_path, monkeypatch):
     from dataclasses import replace
     import os
     from pathlib import Path
 
     from spt_desktop.audit_program import (
-        AuditDraftError, _local_obsolete_markers, load_local_draft,
-        local_draft_path, mark_local_draft_posting, save_local_draft,
+        _local_obsolete_markers, clear_local_draft, load_local_draft,
+        local_draft_path, save_local_draft,
     )
 
     scope = {'npwp': '0000000000000000', 'year': '2025', 'case_number': 'SYN-A'}
@@ -1194,9 +1253,18 @@ def test_denied_replacement_keeps_markers_protecting_previous_generation(
     old = draft()
     save_local_draft(path, old, **scope)
     markers = _local_obsolete_markers(path)
-    assert mark_local_draft_posting(path)
+    original_unlink = Path.unlink
+
+    def locked_path_unlink(self, *args, **kwargs):
+        if self == path:
+            raise PermissionError('locked draft')
+        return original_unlink(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, 'unlink', locked_path_unlink)
+    clear_local_draft(path)
     assert all(marker.exists() for marker in markers)
     previous_bytes = path.read_bytes()
+    monkeypatch.setattr(Path, 'unlink', original_unlink)
     original_replace = os.replace
 
     def denied_replace(_source, destination):
@@ -1211,5 +1279,4 @@ def test_denied_replacement_keeps_markers_protecting_previous_generation(
         save_local_draft(path, updated, **scope)
     assert path.read_bytes() == previous_bytes
     assert all(marker.exists() for marker in markers)
-    with pytest.raises(AuditDraftError, match='recovery'):
-        load_local_draft(path, **scope)
+    assert load_local_draft(path, **scope) is None

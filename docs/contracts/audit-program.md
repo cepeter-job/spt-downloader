@@ -882,19 +882,20 @@ Coretax data using the live-reload merge rules, then clears the pending recovery
 progress and makes the fresh live draft the new baseline. Loading a template
 clears pending recovery progress. A failed, cancelled or stopped live load keeps
 it. A confirmed posting that reaches `COMPLETE` clears pending recovery progress
-and removes the per-case recovery file. Before a posting dispatch, a
-generation-bound `.obsolete` invalidation marker is persisted beside the draft
-and in a workspace-root fallback; if draft removal fails, that marker keeps
-reopening from replaying stale saved edits over the posted form. The marker binds
-to the saved file generation, so a later acknowledged save replaces it safely;
-an unbound marker refuses a new save before replacing bytes. Partial, failed, or
-cancelled posting clears the pre-dispatch marker and keeps the recovery file; if
-that marker cleanup fails, the retained draft stays blocked for explicit
-reconciliation rather than auto-restoring or retrying. An interrupted post
-before consent or before a terminal result leaves a pending marker, which also
-retains the uncertain bytes without automatic replay until reconciliation. A
-confirmed complete post requires the obsolete marker state before stale drafts
-can be discarded. **Simpan Template** still asks
+and removes the per-case recovery file. Before a posting dispatch,
+generation-bound markers are persisted beside the draft and in a workspace-root
+fallback, recording a `pending` or confirmed `obsolete` state for the saved
+file generation. Uncertain outcomes (`PARTIAL`, `ERROR`, confirmed or late
+cancellation, and interrupted posting) retain the pending draft and its markers
+for explicit reconciliation without automatic replay or retry. A new save
+refuses to overwrite a matching pending copy and keeps its bytes until
+reconciled. Markers are validated in full; empty, unknown or malformed markers
+fail closed with the fixed recovery error and preserve bytes without automatic
+deletion or replay. Only known no-write outcomes clear the pending marker while
+keeping the recovery file. A confirmed complete post requires the obsolete
+marker state before stale drafts can be discarded; a later acknowledged save
+may replace an obsolete marker bound to an older generation, while an unbound
+marker refuses a new save before replacing bytes. **Simpan Template** still asks
 for a JSON file destination. Legacy Tk keeps its file picker. Synthetic tests cover form-load and
 routing validation, payload construction and mapping refusals, seven-tab
 section layout, linked Pos-pos/Program Uraian rows, readable Pos SPT and

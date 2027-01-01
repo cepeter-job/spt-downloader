@@ -50,6 +50,8 @@ _LOCAL_OBSOLETE_SUFFIX = '.obsolete'
 _LOCAL_OBSOLETE_FALLBACK = 'obsolete'
 _LOCAL_OBSOLETE_UNBOUND = 'unbound'
 _LOCAL_MARKER_ERROR = object()
+_LOCAL_STAT_GENERATION = re.compile(r'stat:[0-9]+:[0-9]+')
+_LOCAL_SHA_GENERATION = re.compile(r'sha256:[0-9a-f]{64}')
 _SCHEMA_VERSION = 2
 _V1_SCHEMA_VERSION = 1
 
@@ -1278,18 +1280,7 @@ def save_local_draft(path: Path, draft: AuditDraft, *, npwp, year, case_number,
     }
     path = Path(path)
     markers = _local_obsolete_markers(path)
-    for marker in markers:
-        if not marker.exists():
-            continue
-        marker_value = _local_marker_token(marker)
-        if marker_value is _LOCAL_MARKER_ERROR:
-            _log_local_draft_cleanup_failed()
-            raise AuditDraftError('file')
-        _state, generation = _marker_state_generation(marker_value)
-        if generation == _LOCAL_OBSOLETE_UNBOUND or (
-                isinstance(generation, str) and generation.startswith('sha256:')):
-            _log_local_draft_cleanup_failed()
-            raise AuditDraftError('file')
+    _validate_save_markers(path, markers)
     path.parent.mkdir(parents=True, exist_ok=True)
     _write_record(path, document, limit=_LOCAL_DRAFT_MAX_BYTES)
     for marker in markers:
@@ -1298,6 +1289,27 @@ def save_local_draft(path: Path, draft: AuditDraft, *, npwp, year, case_number,
                 marker.unlink()
             except OSError:
                 _log_local_draft_cleanup_failed()
+
+
+def _validate_save_markers(path: Path, markers) -> None:
+    for marker in markers:
+        if not marker.exists():
+            continue
+        marker_value = _local_marker_token(marker)
+        if marker_value is _LOCAL_MARKER_ERROR:
+            _log_local_draft_cleanup_failed()
+            raise AuditDraftError('recovery')
+        parsed = _marker_state_generation(marker_value)
+        if parsed is None:
+            _log_local_draft_cleanup_failed()
+            raise AuditDraftError('recovery')
+        state, generation = parsed
+        if state == 'pending' and _generation_matches_file(generation, path):
+            _log_local_draft_cleanup_failed()
+            raise AuditDraftError('recovery')
+        if generation.startswith('sha256:'):
+            _log_local_draft_cleanup_failed()
+            raise AuditDraftError('recovery')
 
 
 def _local_obsolete_markers(path: Path):
@@ -1401,22 +1413,18 @@ def _local_stat_token(path: Path):
 
 def _marker_state_generation(marker_value):
     if isinstance(marker_value, str):
-        if marker_value.startswith('pending:'):
-            return 'pending', marker_value.removeprefix('pending:')
-        if marker_value.startswith('obsolete:'):
-            return 'obsolete', marker_value.removeprefix('obsolete:')
-        if marker_value in (_LOCAL_OBSOLETE_FALLBACK, _LOCAL_OBSOLETE_UNBOUND):
-            return 'obsolete', _LOCAL_OBSOLETE_UNBOUND
-        if marker_value.startswith(('stat:', 'sha256:')):
-            return 'obsolete', marker_value
-    return 'obsolete', _LOCAL_OBSOLETE_UNBOUND
+        for state in ('pending', 'obsolete'):
+            prefix = state + ':'
+            if marker_value.startswith(prefix):
+                generation = marker_value.removeprefix(prefix)
+                if (_LOCAL_STAT_GENERATION.fullmatch(generation)
+                        or _LOCAL_SHA_GENERATION.fullmatch(generation)):
+                    return state, generation
+    return None
 
 
-def _marker_is_current_generation(marker_value, path: Path, payload: bytes) -> bool:
-    _state, generation = _marker_state_generation(marker_value)
-    if generation == _LOCAL_OBSOLETE_UNBOUND:
-        return True
-    if generation == _local_content_token(payload):
+def _generation_matches_file(generation, path: Path, payload=None) -> bool:
+    if payload is not None and generation == _local_content_token(payload):
         return True
     return generation == _local_stat_token(path)
 
@@ -1426,7 +1434,7 @@ def _local_marker_token(marker: Path):
         return None
     try:
         return marker.read_text(encoding='utf-8').strip()
-    except OSError:
+    except (OSError, UnicodeError):
         _log_local_draft_cleanup_failed()
         return _LOCAL_MARKER_ERROR
 
@@ -1438,23 +1446,28 @@ def _unlink_local_marker(marker: Path) -> None:
         _log_local_draft_cleanup_failed()
 
 
-def _matching_marker_state(marker_values, path: Path, payload: bytes):
-    states = []
+def _matching_marker_state(marker_values, path: Path, payload):
+    parsed_markers = []
     for value in marker_values:
-        if value is None or not _marker_is_current_generation(value, path, payload):
+        if value is None:
             continue
-        states.append(_marker_state_generation(value)[0])
-    if 'pending' in states:
+        parsed = _marker_state_generation(value)
+        if parsed is None:
+            raise AuditDraftError('recovery')
+        parsed_markers.append(parsed)
+    if any(state == 'pending' for state, _generation in parsed_markers):
         return 'pending'
-    if 'obsolete' in states:
-        return 'obsolete'
-    return None
+    records = []
+    for state, generation in parsed_markers:
+        if state == 'obsolete' and _generation_matches_file(generation, path, payload):
+            records.append('obsolete')
+    return 'obsolete' if records else None
 
 
 def _read_local_payload(path: Path, markers):
     marker_values = [_local_marker_token(marker) for marker in markers]
     if any(value is _LOCAL_MARKER_ERROR for value in marker_values):
-        raise AuditDraftError('file')
+        raise AuditDraftError('recovery')
     try:
         with path.open('rb') as stream:
             payload = stream.read(_LOCAL_DRAFT_MAX_BYTES + 1)
