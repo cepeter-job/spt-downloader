@@ -762,10 +762,15 @@ case link. When the editor already held a committed live draft, the fresh live
 data becomes the new stale-write baseline and local progress is merged onto it:
 locally edited or added positions are preserved, locally deleted positions stay
 deleted, untouched positions take all fresh live rows including duplicate keys
-retained for operator repair, new live rows are appended, independent
+retained for operator repair, edited or deleted local position groups with
+changed fresh cardinality retain all fresh rows for explicit repair, new live
+rows are appended, independent
 borrow-document and Detail Tujuan local/live changes merge while conflicting
 edits are refused without adopting the fresh live digest, and locked header
-fields come from the live record while an edited purpose is preserved. Staged Lampiran
+fields come from the live record while an edited purpose is preserved. A merge
+conflict retains the local edits and previous attachments, clears loaded
+provenance, and keeps posting and upload disabled until a verified live reload.
+Staged Lampiran
 deletions are kept only when the exact row identity remains in the fresh live
 attachments. A reload after mapping recovery has no prior live provenance, so it
 just commits the fresh live draft. A failed, cancelled, or stopped automatic
@@ -877,10 +882,14 @@ Coretax data using the live-reload merge rules, then clears the pending recovery
 progress and makes the fresh live draft the new baseline. Loading a template
 clears pending recovery progress. A failed, cancelled or stopped live load keeps
 it. A confirmed posting that reaches `COMPLETE` clears pending recovery progress
-and removes the per-case recovery file; if removal fails, a sibling `.obsolete`
-marker records the obsolete bytes so reopening cannot replay those saved edits
-over the posted form, and a later local save clears the marker. Partial or
-failed posting keeps the file. **Simpan Template** still asks
+and removes the per-case recovery file. Before a posting dispatch, a
+generation-bound `.obsolete` invalidation marker is persisted beside the draft
+and in a workspace-root fallback; if draft removal fails, that marker keeps
+reopening from replaying stale saved edits over the posted form. The marker binds
+to the saved file generation, so a later acknowledged save replaces it safely;
+an unbound marker refuses a new save before replacing bytes. Partial, failed, or
+cancelled posting clears the pre-dispatch marker and keeps the recovery file.
+**Simpan Template** still asks
 for a JSON file destination. Legacy Tk keeps its file picker. Synthetic tests cover form-load and
 routing validation, payload construction and mapping refusals, seven-tab
 section layout, linked Pos-pos/Program Uraian rows, readable Pos SPT and

@@ -3060,6 +3060,59 @@ def test_qt_audit_post_complete_locked_recovery_is_not_replayed(loaded_qt_audit,
     assert reopened._snapshot().positions[0].procedure == 'Fresh live C'
 
 
+def test_qt_audit_sync_conflict_disables_writes_and_keeps_attachments(qt_audit):
+    from dataclasses import replace
+
+    from spt_desktop.audit_program import AuditDocument
+    from spt_desktop.ui_copy import copy_text
+
+    dialog, controller = qt_audit
+    load = controller.packets['audit_program']
+    base_packet = dict(
+        load, draft=dict(load['draft'], documents_to_borrow=[
+            {'document': 'Base document', 'remark': ''},
+        ]))
+    controller.packets['audit_program'] = base_packet
+    dialog.apply_case_selection({'url': base_packet['draft']['case_url']})
+    controller.request('audit_program', 'a' * 32)
+    controller.finish('COMPLETE')
+    dialog.prompt.accept()
+    old_attachments = dialog._live_attachments
+    assert old_attachments
+
+    dialog._draft = replace(
+        dialog._draft,
+        documents_to_borrow=(AuditDocument('Base document', 'Local remark'),))
+    dialog._show_rows()
+    fresh_attachment = {
+        'document_number': 'SYNTHETIC-2', 'filename': 'fresh.pdf',
+        'aggregate_id': '00000000-0000-4000-8000-0000000000a2',
+        'fingerprint': 'e' * 64,
+    }
+    controller.packets['audit_program'] = dict(
+        base_packet,
+        draft=dict(base_packet['draft'], documents_to_borrow=[
+            {'document': 'Base document', 'remark': 'Live remark'},
+        ]),
+        lampirans=[fresh_attachment],
+    )
+    dialog.buttons['sync'].click()
+    controller.finish('COMPLETE')
+    controller.request('audit_program', 'b' * 32)
+    controller.finish('COMPLETE')
+
+    assert dialog.status.text() == copy_text('audit_program.error.conflict')
+    assert not dialog.buttons['post'].isEnabled()
+    assert not dialog.buttons['upload_attachment'].isEnabled()
+    assert dialog._live_attachments == old_attachments
+    assert dialog._snapshot().documents_to_borrow == (
+        AuditDocument('Base document', 'Local remark'),)
+    starts_before = len(controller.starts)
+    dialog.buttons['post'].click()
+    dialog.buttons['upload_attachment'].click()
+    assert len(controller.starts) == starts_before
+
+
 @pytest.fixture
 def qt():
     if os.environ.get('SPT_QT_TEST_REQUIRED') != '1':

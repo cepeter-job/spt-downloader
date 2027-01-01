@@ -48,6 +48,7 @@ _LOCAL_DRAFT_VERSION = 1
 _LOCAL_DRAFT_MAX_BYTES = _MAX_DRAFT_BYTES * 3
 _LOCAL_OBSOLETE_SUFFIX = '.obsolete'
 _LOCAL_OBSOLETE_FALLBACK = 'obsolete'
+_LOCAL_OBSOLETE_UNBOUND = 'unbound'
 _LOCAL_MARKER_ERROR = object()
 _SCHEMA_VERSION = 2
 _V1_SCHEMA_VERSION = 1
@@ -618,6 +619,8 @@ def _position_groups(positions, catalog):
 def _merge_position_group(base, current, live):
     if current == base:
         return live
+    if len(live) != len(base):
+        return current + tuple(row for row in live if row not in current)
     return current
 
 
@@ -1266,40 +1269,129 @@ def save_local_draft(path: Path, draft: AuditDraft, *, npwp, year, case_number,
         'baseline': baseline_record,
     }
     path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    _write_record(path, document, limit=_LOCAL_DRAFT_MAX_BYTES)
-    marker = _local_obsolete_marker(path)
-    if marker.exists():
+    markers = _local_obsolete_markers(path)
+    for marker in markers:
+        if not marker.exists():
+            continue
+        marker_value = _local_marker_token(marker)
         try:
             marker.unlink()
         except OSError:
             _log_local_draft_cleanup_failed()
-            try:
-                marker.write_text('stale\n', encoding='utf-8')
-            except OSError:
-                _log_local_draft_cleanup_failed()
+            if (marker_value is _LOCAL_MARKER_ERROR or marker_value in (
+                    None, _LOCAL_OBSOLETE_FALLBACK, _LOCAL_OBSOLETE_UNBOUND)
+                    or (isinstance(marker_value, str)
+                        and marker_value.startswith('sha256:'))):
+                raise AuditDraftError('file')
+    path.parent.mkdir(parents=True, exist_ok=True)
+    _write_record(path, document, limit=_LOCAL_DRAFT_MAX_BYTES)
+
+
+def _local_obsolete_markers(path: Path):
+    path = Path(path)
+    primary = path.with_name(path.name + _LOCAL_OBSOLETE_SUFFIX)
+    root = path.parent.parent if path.parent.name == _LOCAL_DRAFT_DIR else path.parent
+    fallback = root / ('.' + path.name + _LOCAL_OBSOLETE_SUFFIX)
+    return (primary, fallback)
 
 
 def _local_obsolete_marker(path: Path) -> Path:
-    path = Path(path)
-    return path.with_name(path.name + _LOCAL_OBSOLETE_SUFFIX)
+    return _local_obsolete_markers(path)[0]
 
 
 def _log_local_draft_cleanup_failed() -> None:
     diagnostics.record('audit_program.local_draft_cleanup_failed', level='WARNING')
 
 
-def _mark_local_draft_obsolete(path: Path, marker: Path) -> None:
+def _local_generation_value(path: Path) -> str:
     try:
-        marker_value = hashlib.sha256(Path(path).read_bytes()).hexdigest()
+        stat = Path(path).stat()
+        return f'stat:{stat.st_mtime_ns}:{stat.st_size}'
     except OSError:
-        marker_value = _LOCAL_OBSOLETE_FALLBACK
+        try:
+            payload = Path(path).read_bytes()
+        except OSError:
+            return _LOCAL_OBSOLETE_UNBOUND
+        return 'sha256:' + hashlib.sha256(payload).hexdigest()
+
+
+def _write_local_marker(marker: Path, marker_value: str) -> bool:
+    temporary = None
     try:
-        marker.write_text(marker_value + '\n', encoding='utf-8')
+        marker.parent.mkdir(parents=True, exist_ok=True)
+        with NamedTemporaryFile(
+                dir=marker.parent, prefix='.audit-program-obsolete-',
+                suffix='.tmp', delete=False) as stream:
+            temporary = Path(stream.name)
+            stream.write((marker_value + '\n').encode('utf-8'))
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, marker)
     except OSError:
-        _log_local_draft_cleanup_failed()
-    else:
+        return False
+    finally:
+        if temporary is not None:
+            try:
+                os.unlink(temporary)
+            except OSError:
+                _log_local_draft_cleanup_failed()
+    return True
+
+
+def _mark_local_draft_obsolete(path: Path, markers) -> bool:
+    marker_value = _local_generation_value(path)
+    written = False
+    for marker in markers:
+        if _write_local_marker(marker, marker_value):
+            written = True
+        else:
+            _log_local_draft_cleanup_failed()
+    if written:
         diagnostics.record('audit_program.local_draft_marked_obsolete', level='WARNING')
+    return written
+
+
+def mark_local_draft_posting(path: Path) -> bool:
+    """Persist one generation-bound invalidation marker before a posting dispatch."""
+    path = Path(path)
+    if not path.exists():
+        return True
+    marker_value = _local_generation_value(path)
+    written = False
+    for marker in _local_obsolete_markers(path):
+        if _write_local_marker(marker, marker_value):
+            written = True
+        else:
+            _log_local_draft_cleanup_failed()
+    if written:
+        diagnostics.record('audit_program.local_draft_marked_obsolete', level='WARNING')
+    return written
+
+
+def clear_local_draft_markers(path: Path) -> None:
+    for marker in _local_obsolete_markers(path):
+        if marker.exists():
+            _unlink_local_marker(marker)
+
+
+def _local_content_token(payload: bytes) -> str:
+    return 'sha256:' + hashlib.sha256(payload).hexdigest()
+
+
+def _local_stat_token(path: Path):
+    try:
+        stat = Path(path).stat()
+    except OSError:
+        return None
+    return f'stat:{stat.st_mtime_ns}:{stat.st_size}'
+
+
+def _marker_is_current_generation(marker_value, path: Path, payload: bytes) -> bool:
+    if marker_value in (_LOCAL_OBSOLETE_FALLBACK, _LOCAL_OBSOLETE_UNBOUND):
+        return True
+    if marker_value == _local_content_token(payload):
+        return True
+    return marker_value == _local_stat_token(path)
 
 
 def _local_marker_token(marker: Path):
@@ -1319,36 +1411,41 @@ def _unlink_local_marker(marker: Path) -> None:
         _log_local_draft_cleanup_failed()
 
 
-def _read_local_payload(path: Path, marker: Path):
-    marker_token = _local_marker_token(marker)
-    if marker_token is _LOCAL_MARKER_ERROR:
+def _read_local_payload(path: Path, markers):
+    marker_values = [_local_marker_token(marker) for marker in markers]
+    if any(value is _LOCAL_MARKER_ERROR for value in marker_values):
         raise AuditDraftError('file')
     try:
         with path.open('rb') as stream:
             payload = stream.read(_LOCAL_DRAFT_MAX_BYTES + 1)
     except FileNotFoundError:
-        if marker_token is not None:
-            _unlink_local_marker(marker)
+        for marker in markers:
+            if marker.exists():
+                _unlink_local_marker(marker)
         return None
-    if marker_token is not None:
-        if marker_token in ('obsolete', hashlib.sha256(payload).hexdigest()):
-            clear_local_draft(path)
-            return None
-        _unlink_local_marker(marker)
+    if any(value is not None and _marker_is_current_generation(value, path, payload)
+           for value in marker_values):
+        clear_local_draft(path)
+        return None
+    for marker, value in zip(markers, marker_values, strict=True):
+        if value is not None:
+            _unlink_local_marker(marker)
     return payload
 
 
 def clear_local_draft(path: Path) -> None:
     """Remove one recovery draft; if removal fails mark it non-replayable."""
     path = Path(path)
-    marker = _local_obsolete_marker(path)
+    markers = _local_obsolete_markers(path)
     try:
         path.unlink(missing_ok=True)
     except OSError:
         _log_local_draft_cleanup_failed()
-        _mark_local_draft_obsolete(path, marker)
+        _mark_local_draft_obsolete(path, markers)
         return
-    _unlink_local_marker(marker)
+    for marker in markers:
+        if marker.exists():
+            _unlink_local_marker(marker)
 
 
 def _embedded_draft_record(record, entries, *, require_positions=True,
@@ -1371,7 +1468,7 @@ def load_local_draft(path: Path, *, npwp, year, case_number, catalog=None):
     scope = _local_scope(npwp, year, case_number)
     entries = load_bundled_catalog() if catalog is None else catalog
     path = Path(path)
-    payload = _read_local_payload(path, _local_obsolete_marker(path))
+    payload = _read_local_payload(path, _local_obsolete_markers(path))
     if payload is None:
         return None
     if len(payload) > _LOCAL_DRAFT_MAX_BYTES:

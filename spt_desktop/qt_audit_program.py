@@ -12,12 +12,13 @@ from PySide6.QtWidgets import (
 from .audit_program import (
     AuditDetail, AuditDocument, AuditDraft, AuditDraftError, AuditPosition, borrow_document_label,
     borrow_document_options, catalog_digest, clear_local_draft, draft_to_record,
-    duplicate_position_key, load_local_draft, load_packet_draft, load_packet_lampirans,
-    load_template, local_draft_path, merge_live_reload, next_free_position,
-    position_choice_options, position_label, reconcile_draft_catalog, resolve_borrow_document,
-    resolve_position_value, save_local_draft, save_template, validate_case_url,
-    validate_detail, validate_document, validate_draft, validate_position,
-    validate_return_type, validate_template, working_paper_spec,
+    clear_local_draft_markers, duplicate_position_key, load_local_draft, load_packet_draft,
+    load_packet_lampirans, load_template, local_draft_path, mark_local_draft_posting,
+    merge_live_reload, next_free_position, position_choice_options, position_label,
+    reconcile_draft_catalog, resolve_borrow_document, resolve_position_value,
+    save_local_draft, save_template, validate_case_url, validate_detail, validate_document,
+    validate_draft, validate_position, validate_return_type, validate_template,
+    working_paper_spec,
 )
 from .audit_program_api import AuditProgramRefused, valid_upload_fields
 from .audit_program_catalog import AuditCatalogError
@@ -766,7 +767,11 @@ class _AuditLiveWrite:
         if draft.case_url != case_url:
             self._invalidate_loaded()
             return
+        if not mark_local_draft_posting(self.local_draft_path):
+            self.status.setText(copy_text('audit_program.error.post_start'))
+            return
         if not self._start(case_url, 'audit_program.post_loading', save=True, digest=digest, overlay=overlay):
+            clear_local_draft_markers(self.local_draft_path)
             self.status.setText(copy_text('audit_program.error.post_start'))
             return
         self._post = draft
@@ -911,10 +916,11 @@ class AuditProgramDialog(_AuditLayout, _AuditRows, _AuditRowEditors, _AuditLocal
         if staged is None or self._stopping:
             self.status.setText(copy_text('audit_program.error.commit'))
             return
-        draft, digest, overlay, self._live_attachments = staged
+        draft, digest, overlay, live_attachments = staged
         if not draft.working_papers:
             draft = replace(draft, working_papers=tuple(self._catalog['working_papers'].values()))
-        self._commit_loaded_draft(draft, digest, overlay, url, pending, closing)
+        self._commit_loaded_draft(
+            draft, digest, overlay, live_attachments, url, pending, closing)
 
     def _load_progress(self, live_draft, url, pending):
         auto_reload = (
@@ -939,13 +945,16 @@ class AuditProgramDialog(_AuditLayout, _AuditRows, _AuditRowEditors, _AuditLocal
             key = 'audit_program.loaded_live'
         self.status.setText(copy_text(key))
 
-    def _commit_loaded_draft(self, draft, digest, overlay, url, pending, closing):
+    def _commit_loaded_draft(self, draft, digest, overlay, live_attachments, url, pending, closing):
         live_draft = draft
         try:
             draft, auto_reload, recovered = self._load_progress(live_draft, url, pending)
         except AuditDraftError as error:
+            self._state.set_live_loaded(False)
+            self._provenance = None
             self._set_error(error, 'audit_program.error.load')
             return
+        self._live_attachments = live_attachments
         prior_deletions = list(self._deletions)
         self._draft_catalog = self._catalog
         if auto_reload:
@@ -971,6 +980,8 @@ class AuditProgramDialog(_AuditLayout, _AuditRows, _AuditRowEditors, _AuditLocal
             prompt.open()
 
     def _finish_write(self, phase, status, code):
+        if phase is Phase.POSTING and status != 'COMPLETE':
+            clear_local_draft_markers(self.local_draft_path)
         if status == 'COMPLETE' and phase is Phase.POSTING:
             self._baseline = self._post
             self._live_baseline = self._post

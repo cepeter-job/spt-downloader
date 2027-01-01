@@ -925,6 +925,14 @@ def test_merge_live_reload_preserves_fresh_duplicate_positions_in_order():
             replace(position, procedure=procedure) for procedure in procedures))
         merged = merge_live_reload(baseline, baseline, live)
         assert [item.procedure for item in merged.positions] == list(procedures)
+        edited = replace(
+            baseline, positions=(replace(position, procedure='Local edit'),))
+        merged = merge_live_reload(edited, baseline, live)
+        assert [item.procedure for item in merged.positions] == [
+            'Local edit', *procedures]
+        deleted = replace(baseline, positions=())
+        merged = merge_live_reload(deleted, baseline, live)
+        assert [item.procedure for item in merged.positions] == list(procedures)
 
 
 def test_merge_live_reload_merges_collection_changes_and_refuses_conflicts():
@@ -1066,3 +1074,99 @@ def test_clear_local_draft_marks_unremovable_file_obsolete_and_blocks_replay(
     save_local_draft(path, draft(), **scope)
     loaded, _baseline = load_local_draft(path, **scope)
     assert loaded == draft()
+
+
+def test_posting_marker_blocks_stale_replay_when_cleanup_and_marker_writes_fail(
+        tmp_path, monkeypatch):
+    from pathlib import Path
+
+    import spt_desktop.audit_program as audit_program
+    from spt_desktop.audit_program import (
+        clear_local_draft, load_local_draft, local_draft_path,
+        mark_local_draft_posting, save_local_draft,
+    )
+
+    scope = {'npwp': '0000000000000000', 'year': '2025', 'case_number': 'SYN-A'}
+    path = local_draft_path(tmp_path, **scope)
+    save_local_draft(path, draft(), **scope)
+    assert mark_local_draft_posting(path)
+    original_unlink = Path.unlink
+
+    def locked_unlink(self, *args, **kwargs):
+        if self == path:
+            raise PermissionError('locked')
+        return original_unlink(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, 'unlink', locked_unlink)
+    monkeypatch.setattr(audit_program, '_write_local_marker', lambda *args: False)
+    clear_local_draft(path)
+    assert path.exists()
+    assert load_local_draft(path, **scope) is None
+
+
+def test_save_refuses_unbound_marker_before_replacing_bytes(tmp_path, monkeypatch):
+    from pathlib import Path
+
+    from spt_desktop.audit_program import (
+        AuditDraftError, _local_obsolete_markers, load_local_draft,
+        local_draft_path, save_local_draft,
+    )
+
+    scope = {'npwp': '0000000000000000', 'year': '2025', 'case_number': 'SYN-A'}
+    path = local_draft_path(tmp_path, **scope)
+    original = draft()
+    save_local_draft(path, original, **scope)
+    marker = _local_obsolete_markers(path)[0]
+    marker.write_text('unbound\n', encoding='utf-8')
+    previous_bytes = path.read_bytes()
+    original_unlink = Path.unlink
+
+    def locked_marker_unlink(self, *args, **kwargs):
+        if self == marker:
+            raise PermissionError('locked marker')
+        return original_unlink(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, 'unlink', locked_marker_unlink)
+    updated = draft(positions=(replace(original.positions[0], procedure='New save'),))
+    with pytest.raises(AuditDraftError, match='file'):
+        save_local_draft(path, updated, **scope)
+    assert path.read_bytes() == previous_bytes
+
+
+def test_bound_obsolete_marker_does_not_delete_newer_save(tmp_path, monkeypatch):
+    from pathlib import Path
+
+    from spt_desktop.audit_program import (
+        _local_obsolete_markers, clear_local_draft, load_local_draft,
+        local_draft_path, save_local_draft,
+    )
+
+    scope = {'npwp': '0000000000000000', 'year': '2025', 'case_number': 'SYN-A'}
+    path = local_draft_path(tmp_path, **scope)
+    old = draft()
+    save_local_draft(path, old, **scope)
+    markers = _local_obsolete_markers(path)
+    original_unlink = Path.unlink
+
+    def locked_path_unlink(self, *args, **kwargs):
+        if self == path:
+            raise PermissionError('locked draft')
+        return original_unlink(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, 'unlink', locked_path_unlink)
+    clear_local_draft(path)
+    assert all(marker.exists() for marker in markers)
+
+    def locked_marker_unlink(self, *args, **kwargs):
+        if self in markers:
+            raise PermissionError('locked marker')
+        if self == path:
+            raise PermissionError('locked draft')
+        return original_unlink(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, 'unlink', locked_marker_unlink)
+    updated = replace(old, positions=(
+        replace(old.positions[0], procedure='New acknowledged save'),))
+    save_local_draft(path, updated, **scope)
+    loaded, _baseline = load_local_draft(path, **scope)
+    assert loaded == updated
