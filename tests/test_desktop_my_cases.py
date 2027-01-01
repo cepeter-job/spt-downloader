@@ -721,66 +721,7 @@ def test_refresh_clicks_grid_refresh_and_keeps_same_url_navigation(browser, tran
     assert seen == [(cases._filtered_body(0), "59954048.wnma+0b/0=")]
 
 
-def test_read_live_reconciles_short_filtered_page_with_empty_continuation(browser):
-    cases = importlib.import_module("spt_desktop.my_cases")
-    seen = []
-    rows = [_source_row(f"TEST-{i:03d}") for i in range(8)]
-    with isolated_context(browser) as context:
-        context.add_cookies([{"url": cases.CORETAX_ORIGIN, "name": "synthetic_session",
-                              "value": "owned", "httpOnly": True, "secure": True}])
-        page = context.new_page()
-
-        def serve(route):
-            request = route.request
-            if request.url == cases._PAGE_URL:
-                route.fulfill(content_type="text/html", body="""
-                    <csm-my-cases-list-grid>
-                      <button type="button"><span class="pi pi-refresh"></span></button>
-                    </csm-my-cases-list-grid>
-                    <script>
-                    sessionStorage.setItem('cats-angular-clientuser:synthetic',
-                        JSON.stringify({token_type: 'Bearer', access_token: 'synthetic'}));
-                    document.querySelector('button').onclick = () => {
-                        fetch('/casemanagement/api/caselist/mycases', {
-                            method: 'POST',
-                            headers: {'Content-Type': 'application/json',
-                                      'X-Correlation-Id': 'synthetic'},
-                            body: JSON.stringify({First: 0, Rows: 10, SortField: '', SortOrder: 1,
-                                                  Filters: [], LanguageId: 'id-ID'}),
-                        }).catch(() => {});
-                    };
-                    </script>
-                """)
-            elif request.url == cases._PROCESSING_LIST_URL:
-                body = request.post_data_json
-                data = json.dumps({"Items": [
-                    {"Key": "synthetic",
-                     "Value": json.dumps({"FormData": json.dumps(
-                         {"TaxType": "ICT_RCIT", "TaxPeriodCode": "01122025"})})},
-                ]})
-                route.fulfill(json={"IsSuccessful": True, "Payload": {
-                    "TotalRecords": 1,
-                    "Data": [{"ProcessingRequestIdentifier": "synthetic-pr",
-                              "CaseAggregateIdentifier": body["CaseIdentifier"], "Data": data}],
-                }})
-            elif request.url == cases._LIST_URL:
-                body = request.post_data_json
-                seen.append(body["First"])
-                payload_rows = rows if body["First"] == 0 else []
-                route.fulfill(json={"IsSuccessful": True, "Payload": {
-                    "Data": payload_rows, "TotalRecords": 10}})
-            else:
-                route.abort()
-
-        context.route("**/*", serve)
-        result = cases._read_live(page, lambda: None)
-    assert seen == [0, 8]
-    assert result["partial"] is False
-    assert [row[3] for row in result["rows"]] == [f"TEST-{i:03d}" for i in range(8)]
-
-
-def test_read_live_keeps_verified_rows_when_continuation_json_is_truncated(
-        browser, monkeypatch):
+def _run_live_short_continuation(browser, monkeypatch, continuation):
     cases, records = _partial_records(monkeypatch)
     seen = []
     rows = [_source_row(f"TEST-{i:03d}") for i in range(8)]
@@ -828,6 +769,9 @@ def test_read_live_keeps_verified_rows_when_continuation_json_is_truncated(
                 if body["First"] == 0:
                     route.fulfill(json={"IsSuccessful": True, "Payload": {
                         "Data": rows, "TotalRecords": 10}})
+                elif continuation == "empty":
+                    route.fulfill(json={"IsSuccessful": True, "Payload": {
+                        "Data": [], "TotalRecords": 10}})
                 else:
                     route.fulfill(status=200, content_type="application/json",
                                   body='{"IsSuccessful": true, "Payload": {"Data": [')
@@ -836,14 +780,26 @@ def test_read_live_keeps_verified_rows_when_continuation_json_is_truncated(
 
         context.route("**/*", serve)
         result = cases._read_live(page, lambda: None)
-    assert seen == [0, 8]
-    assert result["partial"] is True
-    assert [row[3] for row in result["rows"]] == [f"TEST-{i:03d}" for i in range(8)]
-    assert records == [("my_cases.list_partial", {
+    return seen, result, records
+
+
+@pytest.mark.parametrize(("continuation", "partial", "records"), [
+    ("empty", False, []),
+    ("truncated", True, [("my_cases.list_partial", {
         "level": "WARNING", "operation": "my_cases", "my_cases_selection": "list",
         "my_cases_partial_reason": "total_mismatch", "my_cases_total": 10,
         "my_cases_admitted": 8, "my_cases_rows": 8, "my_cases_pages": 2,
-        "my_cases_years_incomplete": False})]
+        "my_cases_years_incomplete": False})]),
+])
+def test_read_live_short_filtered_page_continuation(
+        browser, monkeypatch, continuation, partial, records):
+    seen, result, actual_records = _run_live_short_continuation(
+        browser, monkeypatch, continuation)
+
+    assert seen == [0, 8]
+    assert result["partial"] is partial
+    assert [row[3] for row in result["rows"]] == [f"TEST-{i:03d}" for i in range(8)]
+    assert actual_records == records
 
 
 def test_refresh_refuses_same_url_reload_before_document_pin(browser):
