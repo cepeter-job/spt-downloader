@@ -232,7 +232,8 @@ class _WorkspaceTools:
         self._tools_layout = layout
         layout.addWidget(_layout_label('workspace.downloads', 'sectionHeading'))
         cards = QGridLayout()
-        cards.setSpacing(8)
+        cards.setHorizontalSpacing(8)
+        cards.setVerticalSpacing(3)
         self._download_cards_layout = cards
         self.tool_buttons, self.badges, self.download_cards = {}, {}, {}
         self._download_content = {}
@@ -244,8 +245,8 @@ class _WorkspaceTools:
         for key, caption, label in (row for row in DOWNLOADS if row[0] in self.actions):
             card = _panel('download')
             content = QVBoxLayout(card)
-            content.setContentsMargins(14, 12, 14, 12)
-            content.setSpacing(8)
+            content.setContentsMargins(12, 8, 12, 8)
+            content.setSpacing(4)
             header = QHBoxLayout()
             heading = QVBoxLayout()
             heading.setSpacing(2)
@@ -283,8 +284,8 @@ class _WorkspaceTools:
         self.placeholder_cards = {}
         placeholder = _panel('placeholder')
         placeholder_layout = QVBoxLayout(placeholder)
-        placeholder_layout.setContentsMargins(14, 12, 14, 12)
-        placeholder_layout.setSpacing(6)
+        placeholder_layout.setContentsMargins(12, 8, 12, 8)
+        placeholder_layout.setSpacing(4)
         placeholder_title = _layout_label('workspace.tool.mapping_kkp_ews', 'heading')
         font = placeholder_title.font()
         font.setPointSizeF(font.pointSizeF() + 2)
