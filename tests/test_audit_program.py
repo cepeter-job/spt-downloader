@@ -1271,6 +1271,99 @@ def test_bound_obsolete_marker_does_not_delete_newer_save(tmp_path, monkeypatch)
     assert loaded == updated
 
 
+def test_posting_writes_pending_to_free_fallback_while_preserving_obsolete_marker(
+        tmp_path, monkeypatch):
+    from dataclasses import replace
+    from pathlib import Path
+
+    from spt_desktop.audit_program import (
+        AuditDraftError, _local_obsolete_markers, clear_local_draft,
+        load_local_draft, local_draft_path, mark_local_draft_posting,
+        save_local_draft,
+    )
+
+    scope = {'npwp': '0000000000000000', 'year': '2025', 'case_number': 'SYN-A'}
+    path = local_draft_path(tmp_path, **scope)
+    old = draft()
+    save_local_draft(path, old, **scope)
+    primary, fallback = _local_obsolete_markers(path)
+    original_unlink = Path.unlink
+
+    def locked_path_unlink(self, *args, **kwargs):
+        if self == path:
+            raise PermissionError('locked draft')
+        return original_unlink(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, 'unlink', locked_path_unlink)
+    clear_local_draft(path)
+    assert primary.exists() and fallback.exists()
+    monkeypatch.setattr(Path, 'unlink', original_unlink)
+    fallback.unlink()
+
+    def locked_marker_unlink(self, *args, **kwargs):
+        if self == primary:
+            raise PermissionError('locked marker')
+        return original_unlink(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, 'unlink', locked_marker_unlink)
+    updated = replace(old, positions=(
+        replace(old.positions[0], procedure='New saved B'),))
+    save_local_draft(path, updated, **scope)
+    assert primary.exists() and not fallback.exists()
+    previous_bytes = path.read_bytes()
+    assert mark_local_draft_posting(path)
+    assert primary.read_text(encoding='utf-8').strip().startswith('obsolete:')
+    assert fallback.read_text(encoding='utf-8').strip().startswith('pending:')
+    assert path.read_bytes() == previous_bytes
+    with pytest.raises(AuditDraftError, match='recovery'):
+        load_local_draft(path, **scope)
+    assert path.read_bytes() == previous_bytes
+
+
+def test_posting_refuses_when_both_marker_slots_hold_obsolete_markers(
+        tmp_path, monkeypatch):
+    from dataclasses import replace
+    from pathlib import Path
+
+    from spt_desktop.audit_program import (
+        _local_obsolete_markers, clear_local_draft, local_draft_path,
+        mark_local_draft_posting, save_local_draft,
+    )
+
+    scope = {'npwp': '0000000000000000', 'year': '2025', 'case_number': 'SYN-A'}
+    path = local_draft_path(tmp_path, **scope)
+    old = draft()
+    save_local_draft(path, old, **scope)
+    markers = _local_obsolete_markers(path)
+    original_unlink = Path.unlink
+
+    def locked_path_unlink(self, *args, **kwargs):
+        if self == path:
+            raise PermissionError('locked draft')
+        return original_unlink(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, 'unlink', locked_path_unlink)
+    clear_local_draft(path)
+    assert all(marker.exists() for marker in markers)
+    monkeypatch.setattr(Path, 'unlink', original_unlink)
+
+    def locked_marker_unlink(self, *args, **kwargs):
+        if self in markers:
+            raise PermissionError('locked marker')
+        return original_unlink(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, 'unlink', locked_marker_unlink)
+    updated = replace(old, positions=(
+        replace(old.positions[0], procedure='Blocked pending save'),))
+    save_local_draft(path, updated, **scope)
+    assert all(marker.exists() for marker in markers)
+    previous_bytes = path.read_bytes()
+    assert not mark_local_draft_posting(path)
+    assert path.read_bytes() == previous_bytes
+    assert all(marker.read_text(encoding='utf-8').strip().startswith('obsolete:')
+               for marker in markers)
+
+
 def test_denied_replacement_keeps_obsolete_markers_protecting_previous_generation(
         tmp_path, monkeypatch):
     from dataclasses import replace

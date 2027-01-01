@@ -3292,6 +3292,161 @@ def test_qt_audit_failed_post_start_clears_own_pending_marker(
     assert saved.positions[0].procedure == 'Failed start draft'
 
 
+def test_qt_audit_pending_fallback_protects_after_locked_obsolete_marker(
+        loaded_qt_audit, monkeypatch):
+    from dataclasses import replace
+    from pathlib import Path
+
+    from PySide6.QtWidgets import QMessageBox
+
+    from spt_desktop.audit_program import _local_obsolete_markers
+    from spt_desktop.ui_copy import copy_text
+
+    dialog, controller = loaded_qt_audit
+    baseline = dialog._snapshot()
+    progress = replace(
+        baseline,
+        positions=(replace(baseline.positions[0], procedure='Old obsolete draft'),))
+    dialog._draft = progress
+    dialog._show_rows()
+    dialog.buttons['save'].click()
+    dialog.prompt.button(QMessageBox.StandardButton.Ok).click()
+    path = dialog.local_draft_path
+    primary, fallback = _local_obsolete_markers(path)
+    original_unlink = Path.unlink
+    locked = {'path': True, 'marker': False}
+
+    def controlled_unlink(self, *args, **kwargs):
+        if self == path and locked['path']:
+            raise PermissionError('locked draft')
+        if self == primary and locked['marker']:
+            raise PermissionError('locked marker')
+        return original_unlink(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, 'unlink', controlled_unlink)
+    dialog.buttons['post'].click()
+    controller.request('audit_program_save', 'a' * 32)
+    dialog.prompt.button(QMessageBox.StandardButton.Yes).click()
+    controller.finish('COMPLETE')
+    assert path.exists() and primary.exists() and fallback.exists()
+    locked['path'], locked['marker'] = False, True
+    fallback.unlink()
+    assert not fallback.exists()
+
+    window = dialog.parentWidget()
+    dialog.reject()
+    window._show_audit_program()
+    reopened = window._tool_dialog
+    assert reopened is not None
+    assert not path.exists()
+    assert primary.exists()
+
+    load = controller.packets['audit_program']
+    live_position = dict(load['draft']['positions'][0], procedure='Fresh live C')
+    controller.packets['audit_program'] = dict(
+        load, draft=dict(load['draft'], positions=[live_position]))
+    reopened.buttons['load'].click()
+    _finish_audit_lookup(controller, [_audit_case_row(controller)])
+    controller.request('audit_program', 'e' * 32)
+    controller.finish('COMPLETE')
+    reopened.prompt.accept()
+    assert reopened._snapshot().positions[0].procedure == 'Fresh live C'
+
+    reopened.buttons['save'].click()
+    reopened.prompt.button(QMessageBox.StandardButton.Ok).click()
+    assert path.exists() and primary.exists() and not fallback.exists()
+    original_bytes = path.read_bytes()
+    reopened.buttons['post'].click()
+    assert fallback.exists()
+    assert primary.read_text(encoding='utf-8').strip().startswith('obsolete:')
+    assert fallback.read_text(encoding='utf-8').strip().startswith('pending:')
+    controller.request('audit_program_save', 'b' * 32)
+    reopened.prompt.button(QMessageBox.StandardButton.Yes).click()
+    controller.finish('PARTIAL', message='readback failed')
+    assert path.read_bytes() == original_bytes
+    assert primary.exists() and fallback.exists()
+
+    reopened.reject()
+    window._show_audit_program()
+    second = window._tool_dialog
+    assert second is not None
+    assert second.status.text() == copy_text('audit_program.error.recovery')
+    assert second._recovery_progress is None
+    assert not second._snapshot().positions
+    assert path.read_bytes() == original_bytes
+    assert primary.exists() and fallback.exists()
+
+
+def test_qt_audit_post_refuses_when_no_pending_marker_slot_available(
+        loaded_qt_audit, monkeypatch):
+    from dataclasses import replace
+    from pathlib import Path
+
+    from PySide6.QtWidgets import QMessageBox
+
+    from spt_desktop.audit_program import _local_obsolete_markers
+    from spt_desktop.ui_copy import copy_text
+
+    dialog, controller = loaded_qt_audit
+    baseline = dialog._snapshot()
+    progress = replace(
+        baseline,
+        positions=(replace(baseline.positions[0], procedure='Old locked draft'),))
+    dialog._draft = progress
+    dialog._show_rows()
+    dialog.buttons['save'].click()
+    dialog.prompt.button(QMessageBox.StandardButton.Ok).click()
+    path = dialog.local_draft_path
+    markers = _local_obsolete_markers(path)
+    original_unlink = Path.unlink
+    locked = {'path': True, 'markers': False}
+
+    def controlled_unlink(self, *args, **kwargs):
+        if self == path and locked['path']:
+            raise PermissionError('locked draft')
+        if self in markers and locked['markers']:
+            raise PermissionError('locked marker')
+        return original_unlink(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, 'unlink', controlled_unlink)
+    dialog.buttons['post'].click()
+    controller.request('audit_program_save', 'a' * 32)
+    dialog.prompt.button(QMessageBox.StandardButton.Yes).click()
+    controller.finish('COMPLETE')
+    assert all(marker.exists() for marker in markers)
+    locked['path'], locked['markers'] = False, True
+
+    window = dialog.parentWidget()
+    dialog.reject()
+    window._show_audit_program()
+    reopened = window._tool_dialog
+    assert reopened is not None
+    assert not path.exists()
+    assert all(marker.exists() for marker in markers)
+
+    load = controller.packets['audit_program']
+    live_position = dict(load['draft']['positions'][0], procedure='Fresh live C')
+    controller.packets['audit_program'] = dict(
+        load, draft=dict(load['draft'], positions=[live_position]))
+    reopened.buttons['load'].click()
+    _finish_audit_lookup(controller, [_audit_case_row(controller)])
+    controller.request('audit_program', 'e' * 32)
+    controller.finish('COMPLETE')
+    reopened.prompt.accept()
+    reopened.buttons['save'].click()
+    reopened.prompt.button(QMessageBox.StandardButton.Ok).click()
+    assert path.exists()
+    original_bytes = path.read_bytes()
+    starts_before = len(controller.starts)
+    reopened.buttons['post'].click()
+    assert reopened.status.text() == copy_text('audit_program.error.post_start')
+    assert len(controller.starts) == starts_before
+    assert reopened.prompt is None
+    assert path.read_bytes() == original_bytes
+    assert all(marker.read_text(encoding='utf-8').strip().startswith('obsolete:')
+               for marker in markers)
+
+
 def test_qt_audit_declined_post_with_locked_marker_retains_draft(
         loaded_qt_audit, monkeypatch):
     from dataclasses import replace

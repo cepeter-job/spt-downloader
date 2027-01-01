@@ -893,6 +893,9 @@ for explicit reconciliation without automatic replay or retry. A valid pending
 marker blocks load, save and a new posting regardless of the file's current
 mtime generation, preserving its bytes and markers until reconciled; posting
 also refuses malformed markers and preserves existing valid obsolete markers.
+When a valid obsolete marker occupies one slot, posting writes pending
+protection for the current saved draft generation to the free slot; it refuses
+dispatch before starting when no slot can persist that pending marker.
 Markers are validated in full; empty, unknown or malformed markers fail closed
 with the fixed recovery error and preserve bytes without automatic deletion or
 replay. Only known no-write outcomes clear the pending marker (and only that

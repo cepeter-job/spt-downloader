@@ -1381,20 +1381,21 @@ def mark_local_draft_posting(path: Path) -> bool:
     path = Path(path)
     markers = _local_obsolete_markers(path)
     existing = [marker for marker in markers if marker.exists()]
-    if existing:
-        for marker in existing:
-            marker_value = _local_marker_token(marker)
-            if marker_value is _LOCAL_MARKER_ERROR:
-                return False
-            parsed = _marker_state_generation(marker_value)
-            if parsed is None or parsed[0] == 'pending':
-                return False
-        return True
+    for marker in existing:
+        marker_value = _local_marker_token(marker)
+        if marker_value is _LOCAL_MARKER_ERROR:
+            return False
+        parsed = _marker_state_generation(marker_value)
+        if parsed is None or parsed[0] == 'pending':
+            return False
     if not path.exists():
         return True
+    free = [marker for marker in markers if not marker.exists()]
+    if not free:
+        return False
     marker_value = 'pending:' + _local_generation_value(path)
     written = False
-    for marker in markers:
+    for marker in free:
         if _write_local_marker(marker, marker_value):
             written = True
         else:
