@@ -40,15 +40,12 @@ def physical_bytes(folder):
             for path in folder.rglob('*') if path.is_file()}
 
 
-def legacy_export(downloads, *, format_name):
+def legacy_export(downloads, *, format_name='forms'):
+    assert format_name == 'forms', 'retired combined format is unsupported'
     run = model_run()
     target = downloads / (run['npwp'] + ' - ' + run['taxpayer_name']) / '2025' / '20250102-030405-000006-synthetic'
     target.mkdir(parents=True)
     for record in run['records']:
         declare_pdf(record, target)
-    exporter.export_workbook(run, target / 'SPT_Badan.xlsx',
-                             include_administration=format_name == 'legacy')
-    targets = {ordinal: ('SPT_Badan.xlsx', name) for ordinal, name in enumerate(
-        ['Induk', 'Induk (2)', 'Induk (3)'], 1)}
-    exporter.export_workbook(run, target / 'resume.xlsx', include_details=False, detail_targets=targets)
+    exporter.export_split_workbooks(run, target)
     return run, target

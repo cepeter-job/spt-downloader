@@ -145,6 +145,21 @@ def test_verification_failure_preserves_previous_output(tmp_path, monkeypatch):
     assert snapshot(tmp_path) == before
 
 
+def test_unproofed_form_workbook_cannot_be_overwritten_by_cli(tmp_path):
+    run = fixture_run()
+    coretax.save_output(run, tmp_path)
+    form = tmp_path / 'SPT_Badan_Januari - Desember 2025_Normal.xlsx'
+    foreign = fixture_run()
+    foreign['records'] = foreign['records'][:1]
+    foreign['records'][0]['meta']['Model SPT'] = 'Pembetulan 9'
+    import coretax_exporter as exporter
+    exporter.export_workbook(foreign, form)
+    before = snapshot(tmp_path)
+    with pytest.raises(FileExistsError, match='scope'):
+        coretax.save_output(run, tmp_path)
+    assert snapshot(tmp_path) == before
+
+
 def test_untracked_workbook_cannot_be_overwritten(tmp_path):
     existing = tmp_path / 'resume.xlsx'
     existing.write_bytes(b'SYNTHETIC UNTRACKED DOCUMENT')

@@ -4507,12 +4507,26 @@ _JSON_TAX_FOLDERS = {'PPh Badan': 'PPh Badan', 'PPh Pasal 21/26': 'SPT PPh 21',
 
 
 def _json_output_layout(run):
+    # None marks unpublished private custody (returns/ source paths).
+    # Published boundaries require the stamped layout via
+    # _require_json_output_layout; pre-stamp legacy ordinal layouts refuse there.
     if 'json_output_layout' not in run:
-        return None  # Existing published jobs retain the original ordinal layout.
+        return None
     layout = run['json_output_layout']
     if not isinstance(layout, str) or layout != JSON_OUTPUT_LAYOUT:
         raise JsonSafetyError('Unsupported JSON output layout')
     return layout
+
+
+def _require_published_layout(published, layout):
+    if published and layout != JSON_OUTPUT_LAYOUT:
+        raise JsonSafetyError('Unsupported JSON output layout')
+
+
+def _require_json_output_layout(run):
+    if run.get('json_output_layout') != JSON_OUTPUT_LAYOUT:
+        raise JsonSafetyError('Unsupported JSON output layout')
+    return JSON_OUTPUT_LAYOUT
 
 
 def _published_json_path(name, record, layout):
@@ -4544,6 +4558,8 @@ def checkpoint_bodies(folder, capture, record, scope, *, published=False,
     def hold(guard, directory):
         guard.include({parent: _ordinary_directory(parent)
                        for parent in reversed([directory, *directory.parents])})
+
+    _require_published_layout(published, output_layout)
 
     def read(guard, name, maximum):
         if check_cancel:
@@ -4731,7 +4747,11 @@ def json_output_names(run):
 
 
 def verified_json_names(run):
+    # Deriving names rejects unknown explicit layouts even for empty runs.
+    # Workbook-only exports may omit the stamp; published JSON may not.
     expected = json_output_names(run)
+    if expected:
+        _require_json_output_layout(run)
     if run.get('output_json', [] if not expected else None) != expected:
         raise JsonSafetyError('JSON output declaration differs from selected captures')
     return expected
@@ -4792,28 +4812,36 @@ def json_custody(run, folder, *, published=True, target_layout=None, check_cance
             _verify_json_stream(streams[item['relative_path']], item, check_cancel)
 
 
+def _selected_json_paths(entries):
+    """Check both destinations without adding retired paths to the publish plan."""
+    for _, _, items in entries:
+        for item in items:
+            yield item['relative_path'], item
+            # A matching ordinal copy is a conflict check only, never an input.
+            yield item['source_path'].removeprefix('returns/'), item
+
+
 def verify_existing_json(run, folder):
     """Refuse changed selected destination evidence before CLI replacement.
 
     A destination can contain only some selected attempts. Missing new files
     are allowed; every existing selected file must match its declared bytes.
     """
-    entries = _json_output_entries(run)  # Validate the declared source layout first.
+    _json_output_layout(run)  # Refuse unknown explicit layouts before setting the destination.
+    # Destination scan uses the current-layout view: a fresh private run has
+    # no stamp yet, and its published destination is always tax-kind-v1.
+    view = {**run, 'json_output_layout': JSON_OUTPUT_LAYOUT}
+    entries = _json_output_entries(view)
     if not entries:
         return
-    legacy = {key: value for key, value in run.items() if key != 'json_output_layout'}
-    # A migration must not hide changed selected evidence left at its old path.
-    variants = (legacy, {**legacy, 'json_output_layout': JSON_OUTPUT_LAYOUT})
-    selected = {item['relative_path']: item for variant in variants
-                for _, _, items in _json_output_entries(variant) for item in items}
     root = Path(folder).absolute()
     if '..' in root.parts:
         raise JsonSafetyError('Unsafe JSON evidence destination')
     with DirectoryGuard() as guard:
         guard.include({p: _ordinary_directory(p) for p in reversed([root, *root.parents])})
-        for item in selected.values():
+        for relative_path, item in _selected_json_paths(entries):
             parent = root
-            parts = Path(item['relative_path']).parts
+            parts = Path(relative_path).parts
             for index, component in enumerate(parts):
                 if any(p.name.casefold() == component.casefold() and p.name != component
                        for p in parent.iterdir()):

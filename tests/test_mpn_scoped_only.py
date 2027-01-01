@@ -5,7 +5,7 @@ import json
 import pytest
 
 from coretax_mpn import (
-    LEGACY_SCOPED_ONLY_FORMAT, MpnSafetyError, MpnUnsupported, SCOPED_ONLY_MODE,
+    MpnSafetyError, MpnUnsupported, SCOPED_ONLY_MODE,
     SCOPED_POST_ORIGIN, mpn_custody, validate_mpn,
 )
 import coretax_mpn_period_probe as probe
@@ -68,7 +68,7 @@ def test_positive_control_not_just_nonempty(case):
         probe.validate_scoped_guard(name,ctx,actual,periods)
 
 
-@pytest.mark.parametrize('proof_format', [LEGACY_SCOPED_ONLY_FORMAT, probe.SCOPED_ONLY_FORMAT])
+@pytest.mark.parametrize('proof_format', [probe.SCOPED_ONLY_FORMAT])
 def test_scoped_only_receipts_share_one_replay_budget(proof_format):
     proof = {
         'format': proof_format,
@@ -167,9 +167,9 @@ def test_inverse_scope_covers_every_year_code_without_a_first_page_anchor():
     current=probe.scoped_bootstrap_context(run,query,original,catalog())
     assert current['allow_list_first_detail']
     assert set(current['plan']['codes']) <= set(current['controls'])
-    legacy=probe.scoped_bootstrap_context(run,query,original,catalog(),proof_format=LEGACY_SCOPED_ONLY_FORMAT)
-    assert not legacy['allow_list_first_detail']
-    assert legacy['controls']==['01012024']
+    retired=probe.scoped_bootstrap_context(run,query,original,catalog(),proof_format='scoped-only-in-v1')
+    assert not retired['allow_list_first_detail']
+    assert retired['controls']==['01012024']
 
 
 @pytest.mark.parametrize('case',['match','empty','false_empty','unknown','null','missing','missing_late',
@@ -343,24 +343,24 @@ def test_scoped_only_browser_and_held_publication(browser,tmp_path,monkeypatch,c
                         pass
             if case=='match':
                 assert value['year_scope_proof']['format'] == probe.SCOPED_ONLY_FORMAT
-                assert SCOPED_ONLY_MODE != LEGACY_SCOPED_ONLY_FORMAT
                 workbook = load_workbook(tmp_path / 'scoped.xlsx')
                 try:
                     proof = read_mpn_proof(workbook)
                     assert proof['inventory_acquisition'] == SCOPED_ONLY_MODE
                     assert ('Cakupan induk dibaca', 'Tahun pajak pilihan (scoped-only)') in [
                         row[:2] for row in workbook['Audit'].values]
-                    # Previously written physical workbook marker and checkpoint mode.
-                    proof['inventory_acquisition'] = LEGACY_SCOPED_ONLY_FORMAT
+                    # Retired v1 marker is refused at the workbook boundary.
+                    proof['inventory_acquisition'] = 'scoped-only-in-v1'
                     workbook.properties.identifier = json.dumps(proof)
                     workbook.save(tmp_path / 'legacy-scoped.xlsx')
-                    assert read_mpn_proof(workbook) == proof
+                    with pytest.raises(ValueError):
+                        read_mpn_proof(workbook)
                 finally:
                     workbook.close()
-                legacy_run = deepcopy(run)
-                legacy_run['mpn']['year_scope_mode'] = LEGACY_SCOPED_ONLY_FORMAT
-                with mpn_custody(legacy_run, root):
-                    verify_mpn_workbook(legacy_run, tmp_path / 'legacy-scoped.xlsx')
+                retired_run = deepcopy(run)
+                retired_run['mpn']['year_scope_mode'] = 'scoped-only-in-v1'
+                with pytest.raises(MpnSafetyError):
+                    validate_mpn(retired_run)
                 # A fresh ordinary all-years run with the same synthetic provider.
                 base_root=tmp_path/'baseline'
                 base_root.mkdir()

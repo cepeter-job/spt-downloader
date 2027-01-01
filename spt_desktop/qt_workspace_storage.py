@@ -120,16 +120,6 @@ def _allocate_registration_generation(folder, counter_name, pointer_name, marker
     return generation
 
 
-def _legacy_retry_allowed(pointer, marker, job_id):
-    marker_owner = _record_owner(marker)
-    pointer_owner = _record_owner(pointer)
-    if marker_owner not in (None, job_id):
-        return False
-    if pointer_owner not in (None, job_id) and marker_owner != job_id:
-        return False
-    return True
-
-
 def _foreign_marker_allowed(marker, job_id, generation):
     if marker is None or marker.get('job_id') == job_id:
         return True
@@ -152,10 +142,6 @@ def _registration_retry_allowed(*, pointer, marker, counter, job_id, generation)
         return False
     pointer_generation = _record_generation(pointer)
     marker_generation = _record_generation(marker)
-    generation_aware = (
-        counter is not None or pointer_generation > 0 or marker_generation > 0)
-    if not generation_aware:
-        return _legacy_retry_allowed(pointer, marker, job_id)
     durable_generation = max(counter_generation, pointer_generation, marker_generation)
     if generation < durable_generation:
         return False

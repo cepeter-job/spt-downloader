@@ -197,7 +197,7 @@ list. If the initial page contains only other years, the current pinned
 Accounting provider uses the reviewed list-first detail query on each
 parent from the verified scoped page. An unreviewed provider or failed
 guard leaves the result PARTIAL. An empty selected year requires both
-queries to agree. Existing v1 receipts retain their original replay rules.
+queries to agree. Retired v1 receipts refuse at validation.
 A completely empty bootstrap refuses because the control cannot be proved.
 No automatic fallback, browser storage manipulation or source rewriting.
 
@@ -207,8 +207,9 @@ originals. The original guard pages share a 32 MiB response budget across
 acquisition, proof validation, and replay. Stop is checked before retaining
 more originals or updating receipts. New captures and workbook acquisition
 markers use `scoped-only`. Direct startup uses the v3 private receipt with
-its exact query, original bytes and reviewed provider pair. Existing workbook
-markers and the v1 and v2 Search receipt formats remain readable. MPN data
+its exact query, original bytes and reviewed provider pair. The v2 Search
+receipt format remains readable; the retired v1 mode and receipt refuse.
+MPN data
 rows and their source provenance should match the
 all-years baseline; Audit sheet intentionally records the smaller parent
 count and scoped acquisition. On the previous dataset the expected IN

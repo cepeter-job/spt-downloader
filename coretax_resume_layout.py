@@ -13,8 +13,6 @@ from openpyxl.utils import get_column_letter
 RESOURCE = Path(__file__).resolve().parent / 'resources' / 'resume_format.xlsx'
 LABELS = ('NPWP', 'Tahun', 'Wajib Pajak', 'Dasar Tahun', 'Status',
           'Total Pilihan SPT', 'SPT disedot status COMPLETE', 'Waktu mulai')
-LEGACY_LABELS = ('NPWP', 'Tahun', 'Wajib Pajak', 'Dasar Tahun', 'Status',
-                 'SPT dalam lingkup', 'SPT berhasil ditangkap', 'Waktu mulai')
 INDEX_HEADERS = ('No.', 'Jenis Pajak', 'Jenis SPT', 'Masa Pajak', 'Model / Pembetulan',
                  'Status Daftar', 'Bukti Penerimaan', 'Tanggal Submit',
                  'Hasil Capture', 'Bagian', 'URL Sumber')
@@ -28,12 +26,10 @@ def summary_scope(workbook):
     summary, index, audit = (workbook[name] for name in ('Ringkasan', 'Daftar SPT', 'Audit'))
     if any(sheet.sheet_state != 'visible' for sheet in (summary, index, audit)):
         raise ValueError('Workbook scope requires visible administrative sheets')
-    candidates = [start for start, labels in ((2, LABELS), (4, LEGACY_LABELS))
-                  if tuple(summary.cell(start + i, 1).value for i in range(8)) == labels]
-    if len(candidates) != 1:
+    start = 2
+    if tuple(summary.cell(start + i, 1).value for i in range(8)) != LABELS:
         raise ValueError('Workbook scope/NPWP has incomplete or mixed layout labels')
-    start = candidates[0]
-    audit_row = 3 if start == 2 else 4
+    audit_row = 3
     if (tuple(index.cell(4, c).value for c in range(1, 12)) != INDEX_HEADERS
             or tuple(audit.cell(audit_row, c).value for c in range(1, 7)) != AUDIT_HEADERS):
         raise ValueError('Workbook administrative headers cannot prove scope/NPWP')
@@ -53,7 +49,7 @@ def summary_scope(workbook):
     return {'npwp': npwp, 'year': year,
             'year_basis': 'period' if basis == 'Masa/Tahun Pajak' else 'submission',
             'complete': status == 'COMPLETE', 'record_count': count,
-            'captured_count': captured, 'layout': 'operator-v1' if start == 2 else 'legacy'}
+            'captured_count': captured, 'layout': 'operator-v1'}
 
 
 def _style(target, reference):

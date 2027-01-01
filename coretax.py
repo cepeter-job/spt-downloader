@@ -112,36 +112,6 @@ def workbook_files(folder, exclude=None):
     return found
 
 
-def _legacy_resume_proof(workbook, run):
-    """Read the old administrative layout without inventing form or PDF metadata."""
-    if not {'Ringkasan', 'Daftar SPT', 'Audit'}.issubset(workbook.sheetnames):
-        raise ValueError('Retained workbook has no supported scope proof')
-    scope = summary_scope(workbook)
-    if any(scope[key] != run[key] for key in ('npwp', 'year', 'year_basis')):
-        raise ValueError('Retained workbook scope/NPWP cannot authorize global index')
-    rows = list(workbook['Daftar SPT'].iter_rows(min_row=5, max_col=11))
-    forms = [s for s in workbook.sheetnames if s not in {'Ringkasan', 'Daftar SPT', 'Audit'}]
-    locations = {"#'" + s.replace("'", "''") + "'!A1": index for index, s in enumerate(forms)}
-    starts = []
-    for row in rows:
-        link = row[0].hyperlink
-        if not link or link.target not in locations or row[8].value not in ('OK', 'PARTIAL'):
-            raise ValueError('Retained legacy first-form link or capture status cannot be verified')
-        starts.append(locations[link.target])
-    if (not starts or starts[0] != 0 or starts != sorted(set(starts))
-            or scope['record_count'] != len(rows)):
-        raise ValueError('Retained legacy index count/order cannot be verified')
-    records = []
-    for row, first, end in zip(rows, starts, starts[1:] + [len(forms)]):
-        records.append({'meta': {'Jenis Pajak': row[1].value, 'Masa Pajak': row[3].value,
-                                 'Model SPT': row[4].value},
-                        'capture_complete': row[8].value == 'OK',
-                        'source_status': row[5].value or '',
-                        'sections': [{'name': name} for name in forms[first:end]]})
-    return {'npwp': run['npwp'], 'year': run['year'], 'year_basis': run['year_basis'],
-            'records': records, 'complete': scope['complete']}
-
-
 def folder_resume_run(run, folder):
     """Extend the index from verified retained form proofs, never inferred records."""
     selected = set(workbook_groups(run)) | {'resume.xlsx'}
@@ -167,7 +137,7 @@ def folder_resume_run(run, folder):
                     continue
                 proof = read_workbook_proof(wb)
                 if proof is None:
-                    proof = _legacy_resume_proof(wb, run)
+                    raise ValueError('Retained workbook has no supported scope proof')
                 if any(proof[k] != run[k] for k in ('npwp', 'year', 'year_basis')):
                     raise ValueError('Retained workbook scope cannot be verified for global index')
                 if set(workbook_groups(proof)) != {name}:
@@ -189,17 +159,13 @@ def write_folder_resume(run, existing, destination):
         selected = filename in selected_files
         title_plan = workbook_sheet_titles(records, presentation=selected)
         if not selected:
-            # Rekaman lama mendeskripsikan sheet fisik yang sudah ada; aturan tampilan
-            # baru tidak boleh mengubah target tautan pada workbook yang dipertahankan.
             retained = load_workbook(output_path(existing, filename), read_only=True)
             try:
-                actual = set(retained.sheetnames)
                 if read_workbook_proof(retained) is None:
-                    actual -= {'Ringkasan', 'Daftar SPT', 'Audit'}
+                    raise ValueError('Retained workbook has no supported scope proof')
+                actual = set(retained.sheetnames)
             finally:
                 retained.close()
-            if {title for titles in title_plan for title in titles} != actual:
-                title_plan = workbook_sheet_titles(records, legacy=True, presentation=False)
             if {title for titles in title_plan for title in titles} != actual:
                 raise ValueError('Retained workbook names differ from its physical proof')
         title_plan = checked_title_plan(records, title_plan, presentation=selected)
@@ -256,17 +222,15 @@ def _verify_workbook_outputs(run, folder, *, allow_extra=False, staging=None):
     for filename in grouped.keys() - sheet_names.keys():
         wb = load_workbook(output_path(folder, filename), read_only=True)
         try:
-            sheet_names[filename] = set(wb.sheetnames)
             if read_workbook_proof(wb) is None:
-                sheet_names[filename] -= {'Ringkasan', 'Daftar SPT', 'Audit'}
+                raise ValueError('Retained workbook has no supported scope proof')
+            sheet_names[filename] = set(wb.sheetnames)
         finally:
             wb.close()
     first_titles = {}
     for filename, records in grouped.items():
         selected = filename in selected_files
         titles = workbook_sheet_titles(records, presentation=selected)
-        if {title for group in titles for title in group} != sheet_names[filename]:
-            titles = workbook_sheet_titles(records, legacy=True, presentation=selected)
         if {title for group in titles for title in group} != sheet_names[filename]:
             raise ValueError('Workbook names do not match a supported physical form layout')
         first_titles.update({id(record): group[0] for record, group in zip(records, titles)})
@@ -296,6 +260,16 @@ def verify_outputs(run, folder, *, allow_extra=False, staging=None):
         _verify_workbook_outputs(run, folder, allow_extra=allow_extra, staging=staging)
 
 
+def _validate_previous_scope(previous, run):
+    scope_keys = ('npwp', 'year', 'year_basis')
+    if (not isinstance(previous, dict) or
+            any(previous.get(key) != run.get(key) for key in scope_keys)):
+        raise FileExistsError('Output scope differs from existing run.json; use a new output folder')
+    if previous.get('output_json') and previous.get('json_output_layout') != JSON_OUTPUT_LAYOUT:
+        raise FileExistsError('Existing output layout is unsupported; use a new output folder')
+    return previous
+
+
 def _check_output_scope(run, folder, staging=None):
     """Pastikan checkpoint dan header Excel lama membuktikan scope yang sama."""
     verify_existing_json(run, folder)
@@ -304,11 +278,8 @@ def _check_output_scope(run, folder, staging=None):
         raise FileExistsError('Output scope cannot be a symbolic link')
     previous = None
     if scope_file.exists():
-        previous = coretax_run_json.load_run_json(scope_file)
-        scope_keys = ('npwp', 'year', 'year_basis')
-        if (not isinstance(previous, dict) or
-                any(previous.get(key) != run.get(key) for key in scope_keys)):
-            raise FileExistsError('Output scope differs from existing run.json; use a new output folder')
+        previous = _validate_previous_scope(
+            coretax_run_json.load_run_json(scope_file), run)
     expected = {'resume.xlsx', *workbook_groups(run)}
     if mpn_filename(run) is not None:
         expected.add(mpn_filename(run))
@@ -336,9 +307,11 @@ def _check_output_scope(run, folder, staging=None):
                 elif proof is not None:
                     matches = (all(proof[key] == run[key] for key in ('npwp', 'year', 'year_basis'))
                                and set(workbook_groups(proof)) == {relative})
-                else:
+                elif relative == 'resume.xlsx':
                     scope = summary_scope(workbook)
                     matches = all(scope[key] == run[key] for key in ('npwp', 'year', 'year_basis'))
+                else:
+                    matches = False
             finally:
                 workbook.close()
         except Exception as error:

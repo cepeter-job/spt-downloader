@@ -8,7 +8,7 @@ import pytest
 import coretax
 from coretax_json import JsonSafetyError
 from coretax_json_capture import (checkpoint_bodies, copy_held_json, json_custody,
-                                  json_output_names, verified_json_names)
+                                  json_output_names, verified_json_names, verify_existing_json)
 from spt_desktop import output
 from test_json_output_folder import captured_run
 
@@ -39,7 +39,8 @@ def legacy_export(run, source):
     run['template_mapping'] = []
     run['output_files'] = list(coretax.export_split_workbooks(
         run, source, mapping_reports=run['template_mapping']))
-    coretax.verify_outputs(run, source)
+    # Retired-layout fixture: published verification must refuse it, so the
+    # fixture is built from writers/custody copies only, never verified.
     (source / 'run.json').write_text(json.dumps(run), encoding='utf-8')
 
 
@@ -67,6 +68,42 @@ def test_cli_and_desktop_use_spt_names_without_changing_original_evidence(tmp_pa
         assert checkpoint_bodies(final, capture, record, capture['scope'],
                                  published=True, output_layout=LAYOUT)
     coretax.verify_outputs(run, final)
+
+
+def test_workbook_only_verification_allows_absence_but_not_invalid_layout():
+    run = {'records': []}
+    assert verified_json_names(run) == []
+    assert verified_json_names({**run, 'json_output_layout': LAYOUT}) == []
+    with pytest.raises(JsonSafetyError, match='Unsupported JSON output layout'):
+        verified_json_names({**run, 'json_output_layout': 'tax-kind-v2'})
+    with pytest.raises(JsonSafetyError, match='JSON output declaration differs'):
+        verified_json_names({**run, 'output_json': ['json/undeclared.json']})
+
+
+def test_matching_selected_copies_do_not_change_the_publication_plan(tmp_path):
+    source, destination = tmp_path / 'private', tmp_path / 'destination'
+    run = captured_run(source)
+    before = deepcopy(run)
+    for name, data in original_bytes(run, source).items():
+        for prefix in ('json', 'json/PPh Badan'):
+            path = destination / prefix / name.removeprefix('returns/json/')
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(data)
+    verify_existing_json(run, destination)
+    assert run == before
+    names = list(named_bytes(run, source, 'PPh Badan'))
+    declared = {**run, 'json_output_layout': LAYOUT, 'output_json': names}
+    verify_existing_json(declared, destination)
+    assert verified_json_names(declared) == names
+
+
+def test_fresh_dom_only_save_needs_no_layout_stamp(tmp_path):
+    from support_runs import fixture_run
+    run = fixture_run()
+    assert 'json_output_layout' not in run
+    coretax.save_output(run, tmp_path)
+    assert run['json_output_layout'] == LAYOUT
+    coretax.verify_outputs(run, tmp_path)
 
 
 @pytest.mark.parametrize('tax', ['../unsafe', 'PPh Badan/PPN', 'UNRECOGNIZED', 'Unsupported tax'])
@@ -118,22 +155,22 @@ def test_duplicate_private_capture_cannot_hide_across_tax_folders(tmp_path):
 
 
 @pytest.mark.parametrize('in_place', [False, True])
-def test_legacy_offline_reexport_reads_old_paths_then_writes_named_paths(tmp_path, in_place):
+def test_retired_offline_reexport_refuses_missing_layout(tmp_path, in_place):
     source = tmp_path / 'legacy'
     run = captured_run(source, tax='PPh Pasal 21/26', ordinal=3)
     legacy_export(run, source)
     old = {name: (source / name).read_bytes() for name in run['output_json']}
-    before = deepcopy(run['records'])
-    expected = named_bytes(run, source, 'SPT PPh 21')
     target = source if in_place else tmp_path / 'new'
-    assert coretax.main(['--from-json', str(source / 'run.json'), '--output', str(target),
-                         '--detail-source', 'json-first']) == 0
-    saved = json.loads((target / 'run.json').read_text(encoding='utf-8'))
-    assert saved.get('json_output_layout') == LAYOUT and saved['records'] == before
-    assert saved['output_json'] == list(expected)
-    assert all((target / name).read_bytes() == data for name, data in expected.items())
+    if in_place:
+        # Destination manifest guard fires before source custody.
+        with pytest.raises(FileExistsError, match='Existing output layout is unsupported'):
+            coretax.main(['--from-json', str(source / 'run.json'), '--output', str(target),
+                          '--detail-source', 'json-first'])
+    else:
+        with pytest.raises(JsonSafetyError, match='Unsupported JSON output layout'):
+            coretax.main(['--from-json', str(source / 'run.json'), '--output', str(target),
+                          '--detail-source', 'json-first'])
     assert all((source / name).read_bytes() == data for name, data in old.items())
-    coretax.verify_outputs(saved, target)
 
 
 @pytest.mark.parametrize('location', ['legacy', 'named'])
@@ -151,10 +188,12 @@ def test_changed_selected_evidence_in_either_layout_blocks_replacement(tmp_path,
     target = final / relative
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_bytes(b'{"SYNTHETIC":"CHANGED SELECTED"}')
-    before = {p.relative_to(final).as_posix(): p.read_bytes() for p in final.rglob('*.xlsx')}
-    with pytest.raises((RuntimeError, ValueError)):
+    before = {p.relative_to(final).as_posix(): p.read_bytes()
+              for p in final.rglob('*') if p.is_file()}
+    with pytest.raises(JsonSafetyError, match='JSON evidence bytes changed'):
         output.publish_workbooks(run, source, tmp_path / 'Downloads', 'replacement', overwrite=True)
-    assert {p.relative_to(final).as_posix(): p.read_bytes() for p in final.rglob('*.xlsx')} == before
+    assert {p.relative_to(final).as_posix(): p.read_bytes()
+            for p in final.rglob('*') if p.is_file()} == before
 
 
 @pytest.mark.parametrize('location', ['legacy', 'named'])
@@ -174,32 +213,26 @@ def test_case_alias_in_either_selected_layout_is_refused(tmp_path, location):
     assert not (destination / 'resume.xlsx').exists()
 
 
-def test_missing_layout_keeps_legacy_reader_and_declaration_contract(tmp_path):
+def test_existing_missing_layout_manifest_blocks_replacement(tmp_path):
+    destination = tmp_path / 'destination'
+    run = captured_run(destination)
+    legacy_export(run, destination)
+    changed = destination / run['output_json'][1]
+    changed.write_bytes(b'{"SYNTHETIC":"CHANGED EVIDENCE"}')
+    before = {p.relative_to(destination).as_posix(): p.read_bytes()
+              for p in destination.rglob('*') if p.is_file()}
+    fresh = captured_run(tmp_path / 'fresh', ordinal=2)
+    with pytest.raises(FileExistsError, match='Existing output layout is unsupported'):
+        coretax.save_output(fresh, destination, json_source=tmp_path / 'fresh')
+    assert {p.relative_to(destination).as_posix(): p.read_bytes()
+            for p in destination.rglob('*') if p.is_file()} == before
+
+
+def test_missing_layout_is_refused_at_published_boundary(tmp_path):
     source = tmp_path / 'legacy'
     run = captured_run(source)
     legacy_export(run, source)
-    assert verified_json_names(run) == list(run['output_json'])
-    assert all(Path(n).parts[1] == '0001' for n in run['output_json'])
-    final = output.publish_workbooks(run, source, tmp_path / 'Downloads', 'old-reader')
-    coretax.verify_outputs(run, final)
-
-
-def test_desktop_legacy_to_named_overwrite_preserves_both_evidence_sets(tmp_path):
-    source = tmp_path / 'private'
-    run = captured_run(source, tax='PPh Unifikasi', ordinal=4)
-    legacy_export(run, source)
-    downloads = tmp_path / 'Downloads'
-    final = output.publish_workbooks(run, source, downloads, 'legacy')
-    old = {name: (final / name).read_bytes() for name in run['output_json']}
-    before = deepcopy(run['records'])
-    expected = named_bytes(run, source, 'SPT PPh Unifikasi')
-    coretax.save_output(run, source, json_source=source)
-    assert run.get('json_output_layout') == LAYOUT
-    snapshot = output.existing_outputs(run, downloads)
-    assert set(snapshot['json']) == set(old)
-    migrated = output.publish_workbooks(run, source, downloads, 'named', overwrite=True,
-                                        expected_outputs=snapshot)
-    assert migrated == final and run['records'] == before
-    assert {p.relative_to(final).as_posix(): p.read_bytes()
-            for p in (final / 'json').rglob('*.json')} == {**old, **expected}
-    coretax.verify_outputs(run, final)
+    with pytest.raises(JsonSafetyError):
+        verified_json_names(run)
+    with pytest.raises((RuntimeError, ValueError)):
+        output.publish_workbooks(run, source, tmp_path / 'Downloads', 'old-reader')

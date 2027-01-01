@@ -233,16 +233,18 @@ def test_hidden_administrative_sheet_cannot_prove_a_visible_export_scope(tmp_pat
         wb.close()
 
 
-def legacy_administration():
+def retired_administration():
     from openpyxl import Workbook
-    from coretax_resume_layout import LEGACY_LABELS, INDEX_HEADERS, AUDIT_HEADERS
+    from coretax_resume_layout import INDEX_HEADERS, AUDIT_HEADERS
+    labels = ('NPWP', 'Tahun', 'Wajib Pajak', 'Dasar Tahun', 'Status',
+              'SPT dalam lingkup', 'SPT berhasil ditangkap', 'Waktu mulai')
     wb = Workbook()
     wb.active.title = 'Ringkasan'
     wb.create_sheet('Daftar SPT')
     wb.create_sheet('Audit')
-    values = ['0000000000000001', 2025, 'Synthetic legacy taxpayer',
+    values = ['0000000000000001', 2025, 'Synthetic retired taxpayer',
               'Masa/Tahun Pajak', 'PARTIAL', 0, 0, 'synthetic']
-    for row, (label, value) in enumerate(zip(LEGACY_LABELS, values), 4):
+    for row, (label, value) in enumerate(zip(labels, values), 4):
         wb['Ringkasan'].cell(row, 1, label)
         wb['Ringkasan'].cell(row, 2, value)
     for col, value in enumerate(INDEX_HEADERS, 1):
@@ -252,17 +254,13 @@ def legacy_administration():
     return wb
 
 
-def test_complete_legacy_labels_remain_readable_without_rewriting():
+def test_retired_labels_are_refused_without_rewriting():
     from coretax_resume_layout import summary_scope
-    wb = legacy_administration()
+    wb = retired_administration()
     try:
-        scope = summary_scope(wb)
-        assert scope['layout'] == 'legacy' and scope['npwp'] == '0000000000000001'
-        assert scope['year'] == 2025 and scope['record_count'] == 0
+        with pytest.raises(ValueError, match='scope|NPWP|layout'):
+            summary_scope(wb)
         assert wb['Ringkasan']['A4'].value == 'NPWP'
         assert wb['Ringkasan']['B2'].value is None
-        wb['Ringkasan']['A5'] = 'Status'
-        with pytest.raises(ValueError, match='scope|NPWP'):
-            summary_scope(wb)
     finally:
         wb.close()

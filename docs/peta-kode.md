@@ -176,7 +176,7 @@ Script catalog (`scripts/*.py`; data files sit beside their owner):
 | Quality and coverage | `coverage_ratchet.py`, `quality_inventory.py`, `offline_source_contracts.py` |
 | Benchmark and profiling | `benchmark_run_metadata.py`, `benchmark_run_json.py`, `benchmark_row_compaction.py`, `benchmark_resume_reader.py`, `benchmark_capture_metadata.py`, `profile_phases.py`, `ui_delivery_performance.py`, `ui_delivery_accessibility.py` |
 | Build and locks | `compile_ui_copy.py`, `update_locks.py` |
-| Maintenance and migration | `cleanup_branches.py`, `migrate_legacy_checkpoint.py`, `migrate_historical_output.py`, `sanitize_resume_template.py` |
+| Maintenance and migration | `cleanup_branches.py`, `migrate_historical_output.py`, `sanitize_resume_template.py` |
 
 Path-sensitive consumers must be checked before any file move. A rename that
 skips one silently bypasses a gate or breaks the frozen package:

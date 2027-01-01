@@ -410,11 +410,11 @@ def test_consolidation_requires_fresh_full_inventory_and_its_latest_returns(
     inventory.remember_faktur_coverage(
         tmp_path, scope / 'Detail Faktur', NPWP, YEAR, 'synthetic-faktur', lambda: None)
 
-    def write_return(row, *, legacy=False, npwp=NPWP):
+    def write_return(row, *, npwp=NPWP):
         import json
 
         record_proof = dict(row, capture_complete=True, sections=[{'name': 'Synthetic'}])
-        path = scope / next(iter(workbook_groups({'records': [record_proof]}, legacy=legacy)))
+        path = scope / next(iter(workbook_groups({'records': [record_proof]})))
         path.parent.mkdir(exist_ok=True)
         book = Workbook()
         book.active.title = workbook_sheet_titles([record_proof], presentation=False)[0][0]
@@ -455,7 +455,7 @@ def test_consolidation_requires_fresh_full_inventory_and_its_latest_returns(
 
     monkeypatch.setattr(sedotan_kkp, 'source_layout_matches', lambda *args: True)
     old = write_return(normal)
-    write_return(february, legacy=True)
+    write_return(february)
 
     def inspect():
         return inventory.inspect_workspace(scope.parent.parent, NPWP, YEAR, workspace=tmp_path)
@@ -910,7 +910,7 @@ def test_unreadable_foreign_marker_blocks_retry_until_read_recovers(tmp_path, mo
         completed_download_monitor(tmp_path, NPWP, YEAR, 'mpn')
 
 
-def test_legacy_registration_without_generation_records_keeps_owner_guard(tmp_path):
+def test_unrecorded_registration_without_generation_records_keeps_owner_guard(tmp_path):
     from spt_desktop.qt_workspace_storage import TaskProgress
     from spt_desktop.workspace_evidence import task_progress_index
 

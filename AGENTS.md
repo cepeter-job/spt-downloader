@@ -33,8 +33,9 @@ The pinned first-page POST belongs to fresh scoped-only startup and fresh
 production direct API Rows=100 startup on a fresh owned document with no prior
 list traffic. Its v3 receipt binds the exact request and original response. A
 refused dispatch stays PARTIAL.
-Preserve legacy receipt replay and workbook verification, and honor Stop before
-writing additional probe evidence. Fresh pinned direct captures can retain
+Preserve current receipt replay and workbook verification, refuse retired
+v1 receipts and unproofed workbooks at the clean-break cutoff, and honor Stop
+before writing additional probe evidence. Fresh pinned direct captures can retain
 negative payments with explicitly null accounting classifications under the
 [MPN projection contract](docs/contracts/mpn.md#scope-catalog-acquisition-and-output-verification).
 

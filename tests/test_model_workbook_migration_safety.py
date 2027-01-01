@@ -10,7 +10,7 @@ from support.support_financial_publication import CHANGED_PDF
 from support.support_financial_publication import legacy_export, physical_bytes
 
 
-@pytest.mark.parametrize('format_name', ['forms', 'legacy'])
+@pytest.mark.parametrize('format_name', ['forms'])
 @pytest.mark.parametrize('mutation', ['missing', 'hash'])
 def test_legacy_migration_verifies_unselected_old_complete_pdf(tmp_path, format_name, mutation):
     downloads = tmp_path / 'Downloads'
@@ -32,7 +32,7 @@ def test_legacy_migration_verifies_unselected_old_complete_pdf(tmp_path, format_
     assert physical_bytes(old) == before
 
 
-@pytest.mark.parametrize('format_name', ['forms', 'legacy'])
+@pytest.mark.parametrize('format_name', ['forms'])
 @pytest.mark.parametrize('mutation', ['missing-sheet', 'wrong-amendment'])
 def test_legacy_migration_resume_binds_first_physical_form_of_the_right_model(tmp_path, format_name, mutation):
     downloads = tmp_path / 'Downloads'
@@ -43,8 +43,13 @@ def test_legacy_migration_resume_binds_first_physical_form_of_the_right_model(tm
     workbook = load_workbook(old / 'resume.xlsx')
     try:
         link = workbook['Daftar SPT']['A6'].hyperlink
-        assert link.target == 'SPT_Badan.xlsx' and link.location == "'Induk (2)'!A1"
-        link.location = "'SYNTHETIC MISSING'!A1" if mutation == 'missing-sheet' else "'Induk'!A1"
+        # Row 6 is the second record: Pembetulan 1 model file, first sheet Induk.
+        assert link.target.endswith('_Pembetulan 1.xlsx') and link.location == "'Induk'!A1"
+        if mutation == 'missing-sheet':
+            link.location = "'SYNTHETIC MISSING'!A1"
+        else:
+            # Cross-model misbinding: point at the Normal workbook, same sheet.
+            link.target = link.target.replace('_Pembetulan 1.xlsx', '_Normal.xlsx')
         workbook.save(old / 'resume.xlsx')
     finally:
         workbook.close()

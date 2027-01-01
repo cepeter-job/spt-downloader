@@ -250,11 +250,10 @@ deleting old evidence. Job metadata records
 The fixed private evidence folder names are
 `PPh Badan`, `SPT PPh 21`, `SPT PPh Unifikasi`, and `PPN`; other types use
 `SPT Lainnya`. The original ordinal still separates each record. New run
-metadata declares `json_output_layout=tax-kind-v1`; without this field readers
-use the old layout `json/<ordinal>/<attempt>/`. Any other explicit layout is
-rejected. Re-export reads the source layout and produces the new layout without
-deleting old evidence; both selected evidence locations are checked before
-replacement. Private checkpoint storage `returns/json/` stays compatible; only
+metadata declares `json_output_layout=tax-kind-v1`; at the clean-break cutoff
+published readers refuse a missing layout or any other explicit layout.
+Re-export requires the stamped layout. Private checkpoint storage
+`returns/json/` stays compatible; only
 the publication copy location prefix changes. Manifest contents stay literal,
 including the originating checkpoint reference; these copies are evidence, not
 standalone jobs for resume. The `output_json` declaration is separate from the
@@ -632,13 +631,13 @@ On the PPN A-2 form, cell B15 uses center alignment.
 
 All form types use the full source section path as identity. `Induk / Rincian` and `L1-D / Rincian` remain separate sheets even if their final names are the same; subsections of the same form stay on that form's sheet. Full source captions and duplicate rows are retained; short sheet names only aid navigation.
 
-SPT forms-only uses versioned JSON in `Workbook.properties.identifier` (core document properties), not a hidden sheet. The declaration stores NPWP/year/year-basis/status, record metadata and IDs, scope, full source section names, and PDF declarations. Readers reject wrong schema/type/duplicate keys and check physical sheet names/order/visibility; the new output verifier matches all proof to the selected capture. The overwrite reader still supports old workbooks without proof through physical header/index/Audit. This evidence is not data authentication: PDF streams remain held and their size/signature/hash is checked independently.
+SPT forms-only uses versioned JSON in `Workbook.properties.identifier` (core document properties), not a hidden sheet. The declaration stores NPWP/year/year-basis/status, record metadata and IDs, scope, full source section names, and PDF declarations. Readers reject wrong schema/type/duplicate keys and check physical sheet names/order/visibility; the new output verifier matches all proof to the selected capture. Workbooks without proof refuse at overwrite/resume boundaries (clean-break cutoff). This evidence is not data authentication: PDF streams remain held and their size/signature/hash is checked independently.
 
 The generic renderer uses filtered tables/freeze panes without merging data cells; approved templates retain their original styles, merges, dimensions and page layout. Generic analysis columns and template monetary slots use their respective rules, not conversion of all text to numbers. Optional numeric columns are available only for supported labels/formats and maintainable precision. Source `Decimal` values are compared against the supported 15-digit representation before derived numbers are accepted, so `float` conversion does not hide rounding first. If it fails, analysis values are left empty and source text stays intact. Source captions are stored separately when filter headers need disambiguation. Source headers that happen to equal a result suffix are also disambiguated, still producing unique table column names.
 
 Local publication by `coretax.save_output` follows this sequence:
 
-1. Check run scope and the physical proof of new workbooks or old workbook headers independently of `run.json`.
+1. Check run scope and the physical proof of workbooks independently of `run.json`.
 2. Write the new set to a staging directory. The scan lexicographically matches relative/absolute path forms before excluding staging, without following symlinks or junctions to cover unauthorized paths.
 3. Re-read the set, counts, identity cell types, statuses, and workbook/correction links. Checks still run under `python -O` because they use explicit exceptions. After passing, pin SHA-256 of every selected JSON/XLSX file and the `run.json` manifest.
 4. Create a backup, then compare staging and result digests after every move. Before declaring done, re-verify the whole installed workbook and the `run.json` bytes while the backup is still available. Staging-directory exclusions may point only to `.spt-export-*` owned by that same folder.
@@ -648,7 +647,7 @@ New financial PDF downloads use the flat filename `LK_<record-key>_<document-key
 
 The desktop copies the Excel set and declared COMPLETE PDFs to staging in Downloads, matches SHA-256 of every copy and holds the verified PDF streams, then re-verifies workbooks before publication. New targets use a new final folder; old targets replace only selected files through native journal/rollback. Paths must remain inside the Known Folder Downloads result after resolution; junctions/symlinks must not redirect publication outside the destination. Recovery JSON and profiles stay in LocalAppData.
 
-Old merged results are still read through physical proof/header/index/Audit and matching resume links; wrong scope is rejected. For verified historical run layouts, the desktop chooses the canonical year folder without replacing old workbooks/PDFs; the CLI requests a new folder if the name sets differ. Layout, period-identity or old-JSON conflicts in the canonical year folder are rejected and new results stay in the private job. On targets with a separate layout that pass checks, the resume indexes valid old workbooks together with new results; job COMPLETE remains only for the current selection, not proof that old files were downloaded again. Resume replacement alone does not request consent. Replacing selected SPT/PDF files still requests consent; the worker does not list the resume in that consent list. Folder/file snapshots, fingerprinting, revalidation, native directory guards, Stop and rollback still apply on the automatic path. Consent refusal cancels all publication and does not update the resume.
+Current-format retained results are read through physical proof and matching resume links; wrong scope is rejected. For verified historical run layouts, the desktop chooses the canonical year folder without replacing old workbooks/PDFs; the CLI requests a new folder if the name sets differ. Layout, period-identity or old-JSON conflicts in the canonical year folder are rejected and new results stay in the private job. On targets with a separate layout that pass checks, the resume indexes valid retained workbooks together with new results; job COMPLETE remains only for the current selection, not proof that old files were downloaded again. Resume replacement alone does not request consent. Replacing selected SPT/PDF files still requests consent; the worker does not list the resume in that consent list. Folder/file snapshots, fingerprinting, revalidation, native directory guards, Stop and rollback still apply on the automatic path. Consent refusal cancels all publication and does not update the resume.
 
 If the same SPT ID already appears in a workbook name with a different literal period, the desktop validates the full scope, index links and old COMPLETE PDF declarations then chooses a new folder. Old files stay intact; the new resume indexes only the new job's results, including actual PARTIAL status. Changed tax-type/model identity or invalid old physical evidence remains rejected. This path does not equate the two periods and does not relax consent for same-filename replacement; see the [period alias evidence](period-metadata-conflict.md).
 

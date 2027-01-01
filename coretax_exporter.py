@@ -303,16 +303,6 @@ def detail_sheet_title(ordinal, record):
     return record_sheet_titles(ordinal, record)[0]
 
 
-def amendment_label(record):
-    value = record['meta'].get('Model SPT', '')
-    if value.casefold() == 'normal':
-        return 'Normal'
-    if re.search(r'pembetulan|amendment', value, re.I):
-        number = re.search(r'[0-9]+', value)
-        return 'Pembetulan' + (' ' + str(int(number.group())) if number else '')
-    return re.sub(r'[\[\]:*?/\\]', '-', value)[:14] or 'Status belum ada'
-
-
 def _display_sections(record, *, presentation=True):
     sections = record.get('sections', [])
     if presentation and record.get('meta', {}).get('Jenis Pajak') == 'PPh Badan':
@@ -359,16 +349,11 @@ def record_forms(record, *, presentation=True):
     return list(groups.items())
 
 
-def record_sheet_titles(ordinal, record, *, used=None, legacy=False, presentation=True):
+def record_sheet_titles(ordinal, record, *, used=None, presentation=True):
     used = set() if used is None else used
     result = []
     for index, (form, _) in enumerate(record_forms(record, presentation=presentation), 1):
         form = re.sub(r'[\[\]:*?/\\]', '-', form)
-        if legacy:
-            # Exact historical names remain a valid physical proof, not a rename wildcard.
-            prefix = f'{ordinal:03d}.{index:02d} {amendment_label(record)} '
-            result.append((prefix + form)[:31])
-            continue
         base = form[:31] or 'SPT'
         title = base
         number = 2
@@ -381,14 +366,14 @@ def record_sheet_titles(ordinal, record, *, used=None, legacy=False, presentatio
     return result
 
 
-def workbook_sheet_titles(records, *, reserved=(), legacy=False, presentation=True):
+def workbook_sheet_titles(records, *, reserved=(), presentation=True):
     """One source-ordered namespace shared by writers, links and physical proof."""
     used = {title.casefold() for title in reserved}
-    return [record_sheet_titles(ordinal, record, used=used, legacy=legacy, presentation=presentation)
+    return [record_sheet_titles(ordinal, record, used=used, presentation=presentation)
             for ordinal, record in enumerate(records, 1)]
 
 
-def workbook_groups(run, *, legacy=False):
+def workbook_groups(run):
     """Pemisahan model memakai identitas literal, bukan label pembetulan turunan."""
     groups, identities = {}, {}
     periodic = {'PPh Pasal 21/26': '21', 'PPh Unifikasi': 'Unifikasi', 'PPN': 'PPN'}
@@ -396,30 +381,21 @@ def workbook_groups(run, *, legacy=False):
         tax = record['meta'].get('Jenis Pajak')
         filename = tax_type_filename(tax)
         period = record['meta'].get('Masa Pajak', '')
-        if legacy:
-            # Old physical proof stays readable; this branch never writes new exports.
-            identity = (tax, period) if tax in periodic else (tax,)
-            if tax in periodic:
-                component = re.sub(r'[\\/:*?"<>|\x00-\x1f]', '_', period).strip(' .')
-                if not component or len(component) > 120:
-                    raise ValueError('Unsupported source period filename')
-                filename = f'SPT Masa {periodic[tax]}/{Path(filename).stem}_{component}.xlsx'
-        else:
-            model = record['meta'].get('Model SPT', '')
-            identity = (tax, period, model)
-            components = []
-            for label, value in (('period', period), ('model', model)):
-                if not isinstance(value, str):
-                    raise ValueError(f'Unsupported source {label} filename')
-                component = re.sub(r'[\\/:*?"<>|\x00-\x1f]', '_', value).strip(' .')
-                if not component or len(component) > 120:
-                    raise ValueError(f'Unsupported source {label} filename')
-                components.append(component)
-            filename = f'{Path(filename).stem}_{components[0]}_{components[1]}.xlsx'
-            if len(filename.encode('utf-16-le')) // 2 > 255:
-                raise ValueError('Unsupported source period/model filename length')
-            if tax in periodic:
-                filename = f'SPT Masa {periodic[tax]}/{filename}'
+        model = record['meta'].get('Model SPT', '')
+        identity = (tax, period, model)
+        components = []
+        for label, value in (('period', period), ('model', model)):
+            if not isinstance(value, str):
+                raise ValueError(f'Unsupported source {label} filename')
+            component = re.sub(r'[\\/:*?"<>|\x00-\x1f]', '_', value).strip(' .')
+            if not component or len(component) > 120:
+                raise ValueError(f'Unsupported source {label} filename')
+            components.append(component)
+        filename = f'{Path(filename).stem}_{components[0]}_{components[1]}.xlsx'
+        if len(filename.encode('utf-16-le')) // 2 > 255:
+            raise ValueError('Unsupported source period/model filename length')
+        if tax in periodic:
+            filename = f'SPT Masa {periodic[tax]}/{filename}'
         for full_component in filename.split('/'):
             reject_windows_device_component(full_component)
         # Sanitasi nama Windows dapat menyamakan teks periode/model yang berbeda;
@@ -563,7 +539,7 @@ def _unique_proof_keys(pairs):
 
 
 def read_workbook_proof(workbook):
-    """Validate physical forms-only evidence; absent metadata permits legacy reads.
+    """Validate physical forms-only evidence; absent metadata returns None.
 
     This is a scope declaration, not a signature or proof of authentic tax data.
     Native PDF byte/hash custody is still required independently.
@@ -592,15 +568,11 @@ def read_workbook_proof(workbook):
         validate_export_run(proof)
         if workbook_proof(proof, presentation=False) != proof:
             raise ValueError('Workbook proof contains unsupported source metadata')
-        # Bukti lama diperiksa terhadap sheet fisiknya; pengecualian tampilan
-        # ekspor baru tidak boleh menghapus form dari pembuktian workbook lama.
         expected = [title for titles in workbook_sheet_titles(proof['records'], presentation=False) for title in titles]
-        historical = [title for titles in workbook_sheet_titles(proof['records'], legacy=True, presentation=False)
-                      for title in titles]
-        if (workbook.sheetnames not in (expected, historical)
+        if (workbook.sheetnames != expected
                 or any(sheet.sheet_state != 'visible' for sheet in workbook)):
             raise ValueError('Workbook form sheets differ from their proof')
-        workbook_groups(proof, legacy=True)
+        workbook_groups(proof)
         return proof
     except (ValueError, TypeError, KeyError, AttributeError) as error:
         raise ValueError('Workbook scope/PDF proof cannot be verified') from error
