@@ -42,6 +42,10 @@ _LAMPIRAN_GUID = re.compile(
     r'[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}')
 _MAX_LAMPIRAN_DELETIONS = 2000
 _MAX_DRAFT_BYTES = 2 * 1024 * 1024
+_LOCAL_DRAFT_DIR = 'audit-program-drafts'
+_LOCAL_DRAFT_FORMAT = 'spt-audit-program-local-draft'
+_LOCAL_DRAFT_VERSION = 1
+_LOCAL_DRAFT_MAX_BYTES = _MAX_DRAFT_BYTES * 3
 _SCHEMA_VERSION = 2
 _V1_SCHEMA_VERSION = 1
 
@@ -1136,9 +1140,9 @@ def _valid_position_record(record) -> bool:
             and all(_valid_text(value) for value in record.values()))
 
 
-def _write_record(path: Path, record: dict) -> None:
+def _write_record(path: Path, record: dict, *, limit=_MAX_DRAFT_BYTES) -> None:
     payload = (json.dumps(record, ensure_ascii=False, indent=2) + '\n').encode('utf-8')
-    if len(payload) > _MAX_DRAFT_BYTES:
+    if len(payload) > limit:
         raise AuditDraftError('size')
     temporary = None
     try:
@@ -1165,3 +1169,97 @@ def save_template(path: Path, draft: AuditDraft, *, catalog=None) -> None:
     validate_template(draft, catalog=catalog)
     entries = load_bundled_catalog() if catalog is None else catalog
     _write_record(path, _v2_record(draft, entries))
+
+
+def _local_scope(npwp, year, case_number):
+    year = str(year)
+    if (not isinstance(npwp, str) or re.fullmatch(r'[0-9]{16}', npwp) is None
+            or re.fullmatch(r'[0-9]{4}', year) is None
+            or not _valid_text(case_number) or not case_number.strip()
+            or len(case_number) > 256):
+        raise AuditDraftError('scope')
+    return {'npwp': npwp, 'year': year, 'case_number': case_number}
+
+
+def local_draft_path(workspace, *, npwp, year, case_number) -> Path:
+    """Return the deterministic per-case local draft path."""
+    scope = _local_scope(npwp, year, case_number)
+    digest = hashlib.sha256(json.dumps(
+        [scope['npwp'], scope['year'], scope['case_number']],
+        ensure_ascii=False, separators=(',', ':')).encode('utf-8')).hexdigest()[:16]
+    safe = re.sub(r'[^A-Za-z0-9._-]+', '_', case_number).strip('._-')[:40] or 'case'
+    name = f"{scope['npwp']}-{scope['year']}-{safe}-{digest}.json"
+    return Path(workspace) / _LOCAL_DRAFT_DIR / name
+
+
+def save_local_draft(path: Path, draft: AuditDraft, *, npwp, year, case_number,
+                     baseline=None, catalog=None) -> None:
+    """Write one scope-bound recovery draft atomically without a file dialog."""
+    scope = _local_scope(npwp, year, case_number)
+    validate_draft(draft, catalog=catalog)
+    entries = load_bundled_catalog() if catalog is None else catalog
+    baseline_record = None
+    if baseline is not None:
+        validate_draft(baseline, require_positions=False, require_papers=False,
+                       catalog=entries, allow_duplicates=True)
+        baseline_record = _v2_record(baseline, entries)
+    document = {
+        'format': _LOCAL_DRAFT_FORMAT,
+        'version': _LOCAL_DRAFT_VERSION,
+        'scope': scope,
+        'draft': _v2_record(draft, entries),
+        'baseline': baseline_record,
+    }
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    _write_record(path, document, limit=_LOCAL_DRAFT_MAX_BYTES)
+
+
+def _embedded_draft_record(record, entries, *, require_positions=True,
+                           require_papers=True, allow_duplicates=False):
+    if (not isinstance(record, dict)
+            or type(record.get('schema_version')) is not int
+            or record['schema_version'] != _SCHEMA_VERSION):
+        raise AuditDraftError('file')
+    record = dict(record)
+    record.pop('schema_version')
+    _record_catalog_mismatch(record, entries)
+    return draft_from_record(
+        _v2_to_record(record, entries), require_positions=require_positions,
+        require_papers=require_papers, catalog=entries,
+        allow_duplicates=allow_duplicates)
+
+
+def load_local_draft(path: Path, *, npwp, year, case_number, catalog=None):
+    """Load one scope-checked recovery draft, returning (draft, baseline)."""
+    scope = _local_scope(npwp, year, case_number)
+    entries = load_bundled_catalog() if catalog is None else catalog
+    try:
+        with Path(path).open('rb') as stream:
+            payload = stream.read(_LOCAL_DRAFT_MAX_BYTES + 1)
+    except FileNotFoundError:
+        return None
+    if len(payload) > _LOCAL_DRAFT_MAX_BYTES:
+        raise AuditDraftError('size')
+    try:
+        document = json.loads(
+            payload.decode('utf-8'),
+            object_pairs_hook=lambda pairs: strict_object_pairs(
+                pairs, lambda: AuditDraftError('file')))
+    except (ValueError, UnicodeError, RecursionError) as exc:
+        raise AuditDraftError('file') from exc
+    if (not isinstance(document, dict)
+            or set(document) != {'format', 'version', 'scope', 'draft', 'baseline'}
+            or document.get('format') != _LOCAL_DRAFT_FORMAT
+            or type(document.get('version')) is not int
+            or document['version'] != _LOCAL_DRAFT_VERSION):
+        raise AuditDraftError('file')
+    if document.get('scope') != scope:
+        raise AuditDraftError('scope')
+    draft = _embedded_draft_record(document['draft'], entries)
+    baseline = document['baseline']
+    if baseline is not None:
+        baseline = _embedded_draft_record(
+            baseline, entries, require_positions=False, require_papers=False,
+            allow_duplicates=True)
+    return draft, baseline

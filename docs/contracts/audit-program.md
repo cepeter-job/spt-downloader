@@ -858,10 +858,24 @@ do-not-reupload message after an uncertain upload.
 
 The desktop editor saves local JSON drafts and posts through **Posting KKP ke
 Coretax** after explicit confirmation. In Qt, **Simpan Draft Lokal** validates
-the draft, writes it atomically to `audit-program.json` in the local AppData
+the draft, writes it atomically to a per-case recovery file in the local AppData
 `SPTDownloader` workspace without asking for a file name or path, and shows the
-`Simpan Draft Berhasil` popup. **Simpan Template** still asks for a JSON file
-destination. Legacy Tk keeps its file picker. Synthetic tests cover form-load and
+`Simpan Draft Berhasil` popup. The recovery path is
+`audit-program-drafts/<npwp>-<year>-<sanitized_case>-<sha256[:16]>.json`; its
+`spt-audit-program-local-draft` version 1 wrapper stores the expected
+`npwp`/`year`/`case_number` scope, the current draft and the committed live
+baseline. Opening the Qt Audit Program window automatically loads the saved
+recovery draft for that scope into the editor and keeps it as pending recovery
+progress. A corrupt wrapper or a scope mismatch is refused with the fixed
+recovery error and the editor starts from fresh prefill without restoring that
+file. The next successful live load for the same scope merges the saved draft
+and its saved live baseline onto fresh Coretax data using the live-reload merge
+rules, then clears the pending recovery progress and makes the fresh live draft
+the new baseline. Loading a template clears pending recovery progress. A failed,
+cancelled or stopped live load keeps it. A confirmed posting that reaches
+`COMPLETE` clears pending recovery progress and removes the per-case recovery
+file; partial or failed posting keeps the file. **Simpan Template** still asks
+for a JSON file destination. Legacy Tk keeps its file picker. Synthetic tests cover form-load and
 routing validation, payload construction and mapping refusals, seven-tab
 section layout, linked Pos-pos/Program Uraian rows, readable Pos SPT and
 borrow-document catalog choices, removed bulk/CSV/separate-Detail-tab controls,

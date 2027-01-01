@@ -910,3 +910,73 @@ def test_merge_live_reload_preserves_local_progress_and_adopts_fresh_rows():
     ]
     assert merged.documents_to_borrow == (AuditDocument('Local document'),)
     assert merged.detail_rows == (AuditDetail('Live detail', '', ''),)
+
+
+def test_local_draft_store_is_per_case_scope_bound_and_round_trips(tmp_path):
+    from dataclasses import replace
+
+    from spt_desktop.audit_program import (
+        AuditDraftError, load_local_draft, local_draft_path, save_local_draft,
+    )
+
+    scope = {'npwp': '0000000000000000', 'year': '2025', 'case_number': 'SYN-A'}
+    path = local_draft_path(tmp_path, **scope)
+    assert path.parent == tmp_path / 'audit-program-drafts'
+    assert path.name.startswith('0000000000000000-2025-SYN-A-')
+    assert path != local_draft_path(tmp_path, **{**scope, 'case_number': 'SYN-B'})
+    assert path != local_draft_path(tmp_path, **{**scope, 'year': '2024'})
+    assert path != local_draft_path(tmp_path, **{**scope, 'npwp': '0000000000000001'})
+
+    original = draft()
+    baseline = replace(
+        original,
+        positions=(replace(original.positions[0], procedure='Live baseline'),))
+    save_local_draft(path, original, baseline=baseline, **scope)
+    loaded, loaded_baseline = load_local_draft(path, **scope)
+    assert loaded == original
+    assert loaded_baseline == baseline
+
+    with pytest.raises(AuditDraftError, match='scope'):
+        load_local_draft(path, **{**scope, 'case_number': 'SYN-B'})
+    with pytest.raises(AuditDraftError, match='scope'):
+        save_local_draft(tmp_path / 'bad.json', original, **{**scope, 'npwp': 'bad'})
+
+
+def test_local_draft_store_rejects_corrupt_or_mismatched_wrapper(tmp_path):
+    from spt_desktop.audit_program import (
+        AuditDraftError, load_local_draft, local_draft_path, save_local_draft,
+    )
+
+    scope = {'npwp': '0000000000000000', 'year': '2025', 'case_number': 'SYN-A'}
+    path = local_draft_path(tmp_path, **scope)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text('{', encoding='utf-8')
+    with pytest.raises(AuditDraftError, match='file'):
+        load_local_draft(path, **scope)
+
+    save_local_draft(path, draft(), **scope)
+    document = json.loads(path.read_text(encoding='utf-8'))
+    document['scope']['case_number'] = 'SYN-B'
+    path.write_text(json.dumps(document), encoding='utf-8')
+    with pytest.raises(AuditDraftError, match='scope'):
+        load_local_draft(path, **scope)
+
+
+def test_local_draft_store_baseline_allows_no_positions_and_duplicates(tmp_path):
+    from dataclasses import replace
+
+    from spt_desktop.audit_program import load_local_draft, local_draft_path, save_local_draft
+
+    scope = {'npwp': '0000000000000000', 'year': '2025', 'case_number': 'SYN-A'}
+    path = local_draft_path(tmp_path, **scope)
+    original = draft()
+    empty_baseline = replace(original, positions=())
+    save_local_draft(path, original, baseline=empty_baseline, **scope)
+    loaded, loaded_baseline = load_local_draft(path, **scope)
+    assert loaded == original
+    assert loaded_baseline == empty_baseline
+
+    duplicate_baseline = replace(original, positions=(original.positions[0], original.positions[0]))
+    save_local_draft(path, original, baseline=duplicate_baseline, **scope)
+    _loaded, loaded_baseline = load_local_draft(path, **scope)
+    assert loaded_baseline.positions == duplicate_baseline.positions
