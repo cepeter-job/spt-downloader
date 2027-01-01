@@ -635,7 +635,8 @@ def test_export_complete_refreshes_resume_availability_to_blocked(
                           candidate['npwp'], candidate['year'])
         controller.active = False
         controller.callback({'type': 'terminal', 'job_id': controller.job_id,
-                             'status': 'COMPLETE', 'percent': 100})
+                             'status': 'COMPLETE', 'percent': 100,
+                             'output': str(tmp_path / candidate['npwp'] / '2025')})
 
         assert window._resume_status_scan is not None
         window._resume_status_scan[1].result(timeout=5)
