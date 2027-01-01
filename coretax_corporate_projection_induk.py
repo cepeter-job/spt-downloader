@@ -152,10 +152,6 @@ def _induk_insert_accounting_method(fields, provenance, main):
     provenance.insert(index, entry)
 
 
-def _induk_current(kind):
-    return kind in _INDUK_CURRENT_KINDS
-
-
 def _induk_replacement_mode_for_payload(kind, proof, payload):
     mode = _induk_replacement_mode(kind, proof)
     if kind in _INDUK_CURRENT_KINDS and mode == 'absent' and payload.get('ReturnSheetModel') != 'NORMAL':

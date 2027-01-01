@@ -177,9 +177,11 @@ def test_mode_matrix_is_accepted_by_the_cli_validator(mode):
 
 def test_corporate_modes_keep_their_reviewed_opt_in():
     api_first = receipt.mode_arguments('badan-l3b-api-first')
-    assert '--l3b-api-first' in api_first and '--spt-badan-only' in api_first
+    assert '--l3b-api-first' in api_first
+    assert api_first[api_first.index('--spt-only') + 1] == 'badan'
     strict = receipt.mode_arguments('badan-json-only')
-    assert '--spt-badan-only' in strict and 'json-only' in strict
+    assert 'json-only' in strict
+    assert strict[strict.index('--spt-only') + 1] == 'badan'
 
 
 @pytest.mark.parametrize('sample', list(receipt.GAP_SAMPLES))

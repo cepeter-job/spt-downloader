@@ -16,6 +16,10 @@ Production requires exact enabled registry plus each individual contract. Requir
 New native corporate checkpoint records observer binding inventory and manifest hash. Resume and final aggregation replay held original packets, rerun current admission gates, compare saved projection, coverage, provenance exactly before reuse. Refuse historical native checkpoints without registry evidence with new-output-folder instruction, not delete/migrate/silently accept. Keep DOM, other taxes, strict PARTIAL, historical offline export separate. For reviewed optional corporate leaves, preserve missing, explicit null, empty collections as distinct evidence even when rendered blank or zero identical. Do not relax any source shape or required operand. Replay refuses stale evidence that encoded absent key as null; preserve old checkpoints and use new output folder rather than rewriting ledger. Verify replay overhead in authorized live acceptance; do not assume performance parity.
 Implementation is not acceptance: hosted checks, independent review, exact-candidate live acceptance remain required; #385 mapping is separate.
 
+Replay uses the current build-pin policy. A saved capture cannot re-enable
+retired provider pins. If its build no longer passes admission, start in a
+new output folder and keep the original checkpoint.
+
 ## Observer boundaries and L3-B traversal
 
 Native observers read navigation and inspected structure, never business input values, checked state or table body/footer values. Follow current owned tab binding through one bounded panel wait; keep paginator ownership, page limits, Stop checks. Tab eligibility read uses bounded tab readiness deadline in 1-second Stop-checked slices and retries transient locator timeout until that deadline; persistent timeout still refuses native as whole record. Safely unsupported native attempt falls back as whole record. Privacy, authorization, known identity contradictions, changed snapshots remain fatal; Stop remains cancellation.

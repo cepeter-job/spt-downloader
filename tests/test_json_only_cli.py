@@ -108,9 +108,9 @@ def test_json_only_cli_requires_explicit_corporate_scope(capsys):
     with pytest.raises(SystemExit, match='2'):
         coretax._main(['--npwp', corpus.NPWP, '--year', '2025',
                        '--detail-source', 'json-only', '--non-interactive'])
-    assert 'requires --spt-badan-only' in capsys.readouterr().err
+    assert 'requires --spt-only badan' in capsys.readouterr().err
     assert coretax.parser().parse_args(['--detail-source', 'json-only',
-                                        '--spt-badan-only']).detail_source == 'json-only'
+                                        '--spt-only', 'badan']).detail_source == 'json-only'
 
 
 def test_json_only_rejects_unaudited_dom_checkpoint(tmp_path, monkeypatch):

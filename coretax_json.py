@@ -14,7 +14,7 @@ from urllib.parse import urlparse
 from spt_desktop.json_policy import (
     SECRET_KEYS as _CIT_SECRET_KEYS, SECRET_TEXT as _CIT_SECRET_TEXT, strict_object_pairs,
 )
-from coretax_build_pins import DECEMBER_7_VENDOR_SHA256, load_build_pins, resolve_role_url
+from coretax_build_pins import load_build_pins, resolve_role_url
 from coretax_detail_source import validate_detail_source as validate_detail_source
 from coretax_portal_request import CORETAX_ORIGIN as ORIGIN, trusted_origin as _portal_trusted_origin
 
@@ -127,15 +127,11 @@ def _reference_locale(payload):
                     raise JsonSafetyError('Reference detail locale contradicts bound request')
 
 
-def _reference_order_proof(induk, projected, *, historical_v1=False):
+def _reference_order_proof(induk, projected):
     """Duplicate ordinary codes depend on the positively hashed loaded vendor."""
     present = 'reference_order_build' in induk
-    expected = REFERENCE_ORDER_SHA256
-    if historical_v1:
-        # The exact vendor reviewed for the December 7 historical capture.
-        expected = DECEMBER_7_VENDOR_SHA256
     if (present and (type(induk['reference_order_build']) is not str
-                     or induk['reference_order_build'] != expected)
+                     or induk['reference_order_build'] != REFERENCE_ORDER_SHA256)
             or projected['requires_vendor'] and not present):
         raise _UnsupportedMetadata('unverified_reference_order_build')
     if present:

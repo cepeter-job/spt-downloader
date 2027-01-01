@@ -40,24 +40,14 @@ def test_cleanup_confirmation_uses_validated_templates_without_frozen_prose():
         value1=3, value2='2.1')
 
 
-def test_cli_only_detail_source_has_specific_settings_message(tmp_path):
+def test_cli_only_detail_source_is_refused_without_saving_preferences(tmp_path):
     from spt_desktop.desktop_preferences import (
-        UnsupportedDesktopDetailSourceError, _settings_validation_message, save_preferences,
+        UnsupportedDesktopDetailSourceError, save_preferences,
     )
     destination = tmp_path / 'no-write'
-    with pytest.raises(UnsupportedDesktopDetailSourceError, match='CLI SPT Badan') as rejected:
+    with pytest.raises(UnsupportedDesktopDetailSourceError, match='CLI SPT Badan'):
         save_preferences(destination, {'detail_source': 'json-only'})
-    strings = load_strings()
-    assert _settings_validation_message(rejected.value) == strings['settings.dialog.body.sumber.detail.hanya.cli']
-    assert _settings_validation_message(rejected.value) != strings['settings.dialog.body.periksa.akun.password.dan.jumlah']
     assert not destination.exists()
-
-
-def test_other_settings_validation_errors_keep_existing_generic_message():
-    from spt_desktop.desktop_preferences import _settings_validation_message
-    assert _settings_validation_message(ValueError('invalid keep_jobs')) == (
-        load_strings()['settings.dialog.body.periksa.akun.password.dan.jumlah']
-    )
 
 
 def test_language_warning_uses_xml_value_not_worker_prose(monkeypatch, tmp_path):

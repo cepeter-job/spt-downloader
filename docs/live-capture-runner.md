@@ -31,8 +31,8 @@ The `mode` maps to reviewed CLI flags and is checked by `scripts/live_capture_re
 | `unifikasi` | `--spt-only unifikasi --detail-source json-first` | Gap 3 Unifikasi sample |
 | `pph21` | `--spt-only pph21 --detail-source json-first` | Gap 4 and gap 5 PPh 21/26 samples |
 | `badan` | `--spt-only badan --detail-source json-first` | Gap 6, 7, 8, 9 and 10 Corporate samples with the passive JSON-first path |
-| `badan-l3b-api-first` | `--spt-badan-only --detail-source json-first --l3b-api-first` | Corporate native direct acquisition (L3-B, L9, L10-A, L11-A) with whole-return DOM fallback |
-| `badan-json-only` | `--spt-badan-only --detail-source json-only` | Strict Corporate-only JSON, no DOM fallback |
+| `badan-l3b-api-first` | `--spt-only badan --detail-source json-first --l3b-api-first` | Corporate native direct acquisition (L3-B, L9, L10-A, L11-A) with whole-return DOM fallback |
+| `badan-json-only` | `--spt-only badan --detail-source json-only` | Strict Corporate-only JSON, no DOM fallback |
 
 Corporate `json-first` needs the explicit `--l3b-api-first` opt-in for native acquisition; `json-only` is Corporate-only.
 

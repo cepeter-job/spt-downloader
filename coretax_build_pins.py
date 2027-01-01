@@ -27,7 +27,6 @@ the page actually loaded, and the structural checks in the observer remain the
 real gate on the build.
 """
 import contextlib
-from contextvars import ContextVar
 import hashlib
 import json
 import os
@@ -38,7 +37,6 @@ import time
 from pathlib import Path
 
 # Reviewed 2026-12-07 provider tuple (corporate-l10c-control-mapping report).
-# Only saved v1 corporate replay can select this immutable historical policy.
 DECEMBER_7_CORPORATE_BUILDS = {
     'https://coretax.intranet.pajak.go.id/returnsheets/id-ID/525.98aaab04bf61e25a.js':
         'cf75194244f31615e63b0b4ebe6497a85da088005b8574feb5d743a7ec874239',
@@ -47,27 +45,6 @@ DECEMBER_7_CORPORATE_BUILDS = {
     'https://coretax.intranet.pajak.go.id/returnsheets/id-ID/vendor.c32c4ee39d966e30.js':
         '6458fddb0ca985860e262293ea1251518f44df497dec987f58ae79eae110d173',
 }
-DECEMBER_7_VENDOR_SHA256 = next(digest for url, digest in DECEMBER_7_CORPORATE_BUILDS.items()
-                                if '/vendor.' in url)
-_REPLAY_V1 = ContextVar('historical_corporate_replay_v1', default=False)
-
-
-@contextlib.contextmanager
-def historical_corporate_replay(capture):
-    """Scope retired pins to call-time resolution during saved v1 replay.
-
-    Import-time pin constants are not changed. Never persist an overlay.
-    """
-    provider = capture.get('corporate_reference_providers') if isinstance(capture, dict) else None
-    recognized = (isinstance(capture, dict) and type(capture.get('version')) is int
-                  and capture['version'] == 1 and isinstance(provider, dict)
-                  and provider.get('kind') == 'corporate-reference-providers-v1'
-                  and provider.get('builds') == DECEMBER_7_CORPORATE_BUILDS)
-    token = _REPLAY_V1.set(recognized)
-    try:
-        yield
-    finally:
-        _REPLAY_V1.reset(token)
 
 
 _DIGEST = re.compile(r'\A[0-9a-f]{64}\Z')
@@ -223,10 +200,6 @@ def resolve_role_url(role, default):
     This is what lets a renamed chunk be picked up without a release: the
     overlay records the new filename under the same role.
     """
-    if _REPLAY_V1.get():
-        for url in DECEMBER_7_CORPORATE_BUILDS:
-            if role_for_url(url) == role:
-                return url
     entry = _roles(_base(_reviewed())).get(role)
     if isinstance(entry, dict):
         url = entry.get('url')
@@ -249,8 +222,7 @@ def load_build_pins(path=None):
     reviewed = _reviewed()
     if not reviewed:
         return {}
-    historical = DECEMBER_7_CORPORATE_BUILDS if _REPLAY_V1.get() else {}
-    return {**reviewed, **dict(_overlay_pins(reviewed).values()), **historical}
+    return {**reviewed, **dict(_overlay_pins(reviewed).values())}
 
 
 def _overlay_pins(reviewed):

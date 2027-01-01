@@ -699,18 +699,15 @@ def parser():
     cli.add_argument('--direct-concurrency', type=int, default=1, metavar='1..4',
                      help='Fetch up to N verified submitted-list tail pages concurrently in the page '
                           '(default 1 = sequential; applies with --direct-pagination-baseline)')
-    spt_scope = cli.add_mutually_exclusive_group()
-    spt_scope.add_argument('--spt-only', choices=tuple(SPT_ONLY_CHOICES),
-                           help='Capture details for one SPT tax type only '
-                                '(badan=PPh Badan, pph21=PPh Pasal 21/26, unifikasi=PPh Unifikasi, ppn=PPN); '
-                                'skip MPN and persist exact selected IDs for resume. COMPLETE/PARTIAL applies '
-                                'only to the selected tax type; a fully captured saved subset is COMPLETE.')
-    spt_scope.add_argument('--spt-badan-only', action='store_true',
-                           help='Deprecated alias for --spt-only badan; select only PPh Badan details and skip MPN')
+    cli.add_argument('--spt-only', choices=tuple(SPT_ONLY_CHOICES),
+                     help='Capture details for one SPT tax type only '
+                          '(badan=PPh Badan, pph21=PPh Pasal 21/26, unifikasi=PPh Unifikasi, ppn=PPN); '
+                          'skip MPN and persist exact selected IDs for resume. COMPLETE/PARTIAL applies '
+                          'only to the selected tax type; a fully captured saved subset is COMPLETE.')
     cli.add_argument('--detail-limit', type=int, help='Test-only detail limit; output stays PARTIAL if any return remains unexported')
     cli.set_defaults(detail_source_explicit=False)
     cli.add_argument('--detail-source', choices=['dom', 'json-first', 'json-only'], default='dom', action=_DetailSource,
-                     help='DOM by default; json-first may fall back to DOM; json-only is strict and requires --spt-badan-only')
+                     help='DOM by default; json-first may fall back to DOM; json-only is strict and requires --spt-only badan')
     cli.add_argument('--mpn-only', action='store_true',
                      help='Fresh owned-browser capture of MPN only by parent tax period; skip SPT inventory and details')
     year_scope = cli.add_mutually_exclusive_group()
@@ -724,13 +721,11 @@ def parser():
                      help='After COMPLETE MPN-only direct capture, compare read-only experimental period/50-row list queries; no production scope change')
     cli.add_argument('--mpn-direct-api', action='store_true',
                      help='Use owned Accounting API reads for MPN after verifying Search and the first Detail')
-    cli.add_argument('--pilot-l3b-direct-api', action='store_true',
-                     help='Retired DOM-only L3-B comparison pilot; rejected with migration guidance')
     cli.add_argument('--l3b-api-first', action='store_true',
                      help='Experimental Corporate direct acquisition (L3-B, L9, L10-A, L11-A) with whole-return DOM fallback')
     cli.add_argument('--masa-api-first', nargs='?', const='all',
                      choices=('ppn', 'unifikasi', 'pph21', 'all'), default=None,
-                     help='Masa/PPh21 direct missing-page grid acquisition (ppn, unifikasi, pph21, or all) with whole-return DOM fallback; default all for fresh owned CLI --detail-source json-first (not with --spt-badan-only, --mpn-only, --inventory-only, --resume, --from-json, --reuse-browser or --reset-build-pins)')
+                     help='Masa/PPh21 direct missing-page grid acquisition (ppn, unifikasi, pph21, or all) with whole-return DOM fallback; default all for fresh owned CLI --detail-source json-first (not with --spt-only badan, --mpn-only, --inventory-only, --resume, --from-json, --reuse-browser or --reset-build-pins)')
     cli.add_argument('--no-masa-api-first', action='store_true',
                      help='Disable the default Masa/PPh21 direct missing-page grid acquisition for fresh owned CLI --detail-source json-first runs')
     cli.add_argument('--max-pages', type=int, default=1000, help='Safety cap per list/table; reaching it is reported as PARTIAL')
@@ -742,11 +737,7 @@ def parser():
 
 
 def _select_cli_tax_scope(inventory, folder, *, scope_key, detail_source):
-    """Persist exactly one tax type's inventoried IDs before any detail View.
-
-    Shared by the focused --spt-only / --spt-badan-only test scopes so the
-    selection, checkpoint and resume contract are not duplicated per type.
-    """
+    """Persist exactly one tax type's inventoried IDs before any detail View."""
     tax_name = CLI_TAX_SCOPES[scope_key]
     from coretax_resume import persist_selection
     from spt_desktop.interaction import select_records
@@ -864,7 +855,7 @@ def _resolve_masa_api_first(args):
     if args.no_masa_api_first:
         return None
     if (args.detail_source == 'json-first'
-            and not (args.spt_badan_only or args.mpn_only or args.inventory_only
+            and not (args.spt_only == 'badan' or args.mpn_only or args.inventory_only
                      or args.from_json or args.resume or args.reuse_browser
                      or args.reset_build_pins)):
         return 'all'
@@ -872,19 +863,9 @@ def _resolve_masa_api_first(args):
 
 
 def _normalize_cli_arguments(cli, args):
-    if args.pilot_l3b_direct_api:
-        cli.error('--pilot-l3b-direct-api is retired; the DOM-only L3-B comparison pilot was removed. '
-                  'Use --spt-badan-only --detail-source json-first --l3b-api-first for native API-first '
-                  'acquisition (a different capture path, not an alias).')
     if args.masa_api_first is not None and args.no_masa_api_first:
         cli.error('--masa-api-first and --no-masa-api-first cannot be combined')
-    # Normalize the legacy boolean alias into the single tax-scope selector.
-    # The mutually exclusive group already rejects --spt-only together with --spt-badan-only.
-    if args.spt_badan_only and not args.spt_only:
-        args.spt_only = 'badan'
-    args.tax_scope = SPT_ONLY_CHOICES[args.spt_only] if args.spt_only else None
-    # Re-derive the Corporate-only boolean for the existing experimental gates.
-    args.spt_badan_only = (args.spt_only == 'badan')
+    args.tax_scope = SPT_ONLY_CHOICES.get(args.spt_only)
     if args.max_pages < 1 or args.detail_limit is not None and args.detail_limit < 1:
         cli.error('Page and detail limits must be positive')
 
@@ -914,9 +895,10 @@ def _validate_mpn_cli_flags(cli, args):
 
 def _validate_cli_mode_flags(cli, args):
     if args.tax_scope is not None and (args.from_json or args.inventory_only):
-        cli.error('--spt-only/--spt-badan-only applies to live detail capture, not offline or inventory-only mode')
-    if args.detail_source == 'json-only' and not (args.spt_badan_only or args.from_json):
-        cli.error('--detail-source json-only requires --spt-badan-only for live capture')
+        cli.error('--spt-only applies to live detail capture, not offline or inventory-only mode')
+    badan_only = args.spt_only == 'badan'
+    if args.detail_source == 'json-only' and not (badan_only or args.from_json):
+        cli.error('--detail-source json-only requires --spt-only badan for live capture')
     if args.pilot_direct_pagination and (
             not args.inventory_only or args.from_json or args.resume or args.reuse_browser or args.reset_build_pins):
         cli.error('--pilot-direct-pagination requires a fresh --inventory-only run with an owned browser')
@@ -926,13 +908,13 @@ def _validate_cli_mode_flags(cli, args):
     if not 1 <= args.direct_concurrency <= 4:
         cli.error('--direct-concurrency must be between 1 and 4')
     if args.l3b_api_first and (
-            args.detail_source != 'json-first' or not args.spt_badan_only or args.inventory_only
+            args.detail_source != 'json-first' or not badan_only or args.inventory_only
             or args.from_json or args.resume or args.reuse_browser or args.reset_build_pins):
-        cli.error('--l3b-api-first requires fresh --spt-badan-only --detail-source json-first with an owned browser')
+        cli.error('--l3b-api-first requires fresh --spt-only badan --detail-source json-first with an owned browser')
     if args.masa_api_first and (
-            args.detail_source != 'json-first' or args.spt_badan_only or args.inventory_only
+            args.detail_source != 'json-first' or badan_only or args.inventory_only
             or args.from_json or args.resume or args.reuse_browser or args.reset_build_pins):
-        cli.error('--masa-api-first requires fresh --detail-source json-first without --spt-badan-only or --mpn-only and with an owned browser')
+        cli.error('--masa-api-first requires fresh --detail-source json-first without --spt-only badan or --mpn-only and with an owned browser')
 
 
 def _run_from_json(cli, args):
@@ -1031,8 +1013,7 @@ def _validate_resume_scope(cli, args, run, folder):
     persisted_scope = _resume_persisted_scope(cli, run, folder)
     if requested_scope is None:
         if persisted_scope is not None:
-            cli.error(f'This CLI run is {persisted_scope}; resume with the matching --spt-only type '
-                      f'(or --spt-badan-only for badan)')
+            cli.error(f'This CLI run is {persisted_scope}; resume with the matching --spt-only type')
     else:
         if persisted_scope is not None and requested_scope != persisted_scope:
             cli.error(f'This CLI run is {persisted_scope}; cannot resume as {requested_scope}; '

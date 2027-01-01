@@ -87,16 +87,6 @@ def _registration_record(path):
     return value if isinstance(value, dict) else False
 
 
-def _record_owner(record):
-    if record is None:
-        return None
-    if record is False:
-        return ''
-    owner = record.get('job_id')
-    return owner if isinstance(owner, str) and re.fullmatch(
-        r'[A-Za-z0-9_-]{1,64}', owner) else ''
-
-
 def _registration_generation(path):
     return _record_generation(_registration_record(path))
 
