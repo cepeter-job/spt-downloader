@@ -144,6 +144,9 @@ class _FakePage:
     def goto(self, *a, **k):
         return None
 
+    def on(self, *a, **k):
+        return None
+
     def evaluate(self, *a, **k):
         return False
 
@@ -270,7 +273,7 @@ def test_session_discovered_during_login_probe(
 
     mod = auth()
     launches, closed, events, waits, armed = [], [], [], [], []
-    page = SimpleNamespace(url=mod.LOGIN_ORIGIN + '/login',
+    page = SimpleNamespace(url=mod.LOGIN_ORIGIN + '/login', on=lambda *a: None,
                            goto=lambda *a, **k: None)
     context = SimpleNamespace(pages=[page], close=lambda: closed.append(True))
 

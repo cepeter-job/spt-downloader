@@ -13,8 +13,8 @@ Start with the [code map](docs/peta-kode.md) and read **only the relevant sectio
 
 ## Verification
 
-- **GitHub runners only** for pytest, product imports, native/Tk/browser fixtures, source/frozen self-tests, builds and automated EXE execution. Local source/AST and artifact hash/metadata checks are not execution evidence. Authorized manual live acceptance is separate; never bypass CI or use real accounts in automated tests.
-- Keep exact-head CI, review, coverage, Windows packaging, offline source/frozen GUI self-tests and uploaded artifact readback. Bind evidence to the exact head/merge tree/run/attempt/artifact. In `spt_gui.self_test`, use explicit `require(condition, fixed_description)`, never `assert`. See [verification contracts](docs/contracts/verification.md) and [CI/rilis](docs/ci-dan-rilis.md).
+- **GitHub runners only** for pytest, product imports, native GUI/browser fixtures, source/frozen self-tests, builds and automated EXE execution. Local source/AST and artifact hash/metadata checks are not execution evidence. Authorized manual live acceptance is separate; never bypass CI or use real accounts in automated tests.
+- Keep exact-head CI, review, coverage, Windows packaging, offline source/frozen GUI self-tests and uploaded artifact readback. Bind evidence to the exact head/merge tree/run/attempt/artifact. In GUI self-tests, use explicit `require(condition, fixed_description)`, never `assert`. See [verification contracts](docs/contracts/verification.md) and [CI/rilis](docs/ci-dan-rilis.md).
 - Keep one owner per tool policy: `pyproject.toml` (pytest/mypy), `ruff.toml` (lint), `.coveragerc` (coverage). Preserve locked dependencies, explicit CI gates and compatible re-exports.
 
 ## Merge readiness
@@ -40,7 +40,7 @@ negative payments with explicitly null accounting classifications under the
 
 ## Desktop boundaries
 
-Keep the GUI stdlib/Tk-only; isolate Playwright/openpyxl in the owned worker. Follow the [desktop contract](docs/contracts/desktop.md) for credentials, consent, process cleanup and minimal subprocess environments. Keep `spt_desktop.runtime.WORKER_FILES` and `spt_desktop.diagnostics._RUNTIME_RESOURCE_NAMES` in sync. `resources/ui/id-ID.xml` owns presentation copy; freeze compiled copy into the EXE, never load editable runtime overrides, and keep protocol/diagnostic codes separate.
+Use PySide6 Qt Widgets for the fork's desktop. Isolate Playwright/openpyxl in the owned worker. Follow the [desktop contract](docs/contracts/desktop.md) for credentials, consent, process cleanup and minimal subprocess environments. Keep `spt_desktop.runtime.WORKER_FILES` and `spt_desktop.diagnostics._RUNTIME_RESOURCE_NAMES` in sync. `resources/ui/id-ID.xml` owns presentation copy; freeze compiled copy into the EXE, never load editable runtime overrides, and keep protocol/diagnostic codes separate.
 
 ## Agent skills
 

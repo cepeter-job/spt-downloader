@@ -26,6 +26,20 @@ header does not match the supported layout. It leaves those returns out of `Sumb
 keeps dependent formulas blank. The merge never substitutes an older amendment. If no returns
 qualify, the result contains only the template layout, formulas, and labels for the selected year.
 
+The Qt **Buat KKP Konsolidasi** action applies the stricter
+[workspace readiness gate](desktop.md#coretax-workspace). It requires every
+latest return from the verified submitted inventory and a complete MPN workbook.
+A required workbook missing physical proof or an unambiguous supported layout
+blocks consolidation instead of leaving that period blank. The `resume.xlsx`
+comparison groups recognized year-bound period and amendment aliases without
+changing source labels, filenames, or record IDs. A row at the required
+amendment must be `OK` and match the workbook's form type, receipt number, and
+submission date. Duplicate equivalent rows, an unrankable model in a required
+period, or a higher amendment block consolidation. An older subset index may
+omit the required row. The worker holds and hashes the resume index
+with the source workbooks and MPN. It reads only workbook and MPN cells; PDF
+completion stays outside this mapping gate.
+
 The worker writes a new workbook, keeps the source files and template, and reuses the
 template's styles, table slots, and calculations. In the WP/Pemeriksa layout, source amounts
 go into the WP schedules and existing Pemeriksa formulas calculate from those inputs.

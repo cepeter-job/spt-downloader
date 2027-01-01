@@ -13,6 +13,7 @@ class WorkspaceCase:
     case_number: str = field(repr=False)
     workflow_step: str = field(repr=False)
     suggested_years: tuple[str, ...] = ()
+    due_date: str | None = field(default=None, repr=False, compare=False)
 
 
 @dataclass(frozen=True)
@@ -55,9 +56,14 @@ class WorkspaceSelection:
             raise ValueError('Invalid verified case result')
         rows = [_normalize_case_row(row) for row in result['rows']]
         validate_my_cases_result({'rows': rows, 'partial': result['partial']})
-        cases = tuple(WorkspaceCase(npwp, name, number, step, tuple(years.split(', ')) if years else ())
-                      for npwp, name, years, number, step in rows)
-        scope = self.scope if self.scope and self.scope.case in cases else None
+        cases = tuple(WorkspaceCase(npwp, name, number, step, tuple(years.split(', ')) if years else (),
+                                    due_date[0] if due_date else None)
+                      for npwp, name, years, number, step, *due_date in rows)
+        scope = None
+        if self.scope is not None:
+            current_case = next((case for case in cases if case == self.scope.case), None)
+            if current_case is not None:
+                scope = WorkScope(current_case, self.scope.year)
         return WorkspaceSelection(cases, result['partial'], scope)
 
     def select(self, case_number, year, *, active=False):

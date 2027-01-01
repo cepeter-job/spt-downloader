@@ -15,6 +15,18 @@ NATIVE_COVERAGE = (
 )
 # Tcl/Tk 9 on Windows prefixes the Tk library with its Tcl major version.
 _TK_LIBRARY = re.compile(r'(?:tk[0-9]+t?|tcl9tk[0-9]+t?)\.dll', re.IGNORECASE)
+_TCL_LIBRARY = re.compile(r'tcl\d+t?\.dll', re.IGNORECASE)
+_QT_NATIVE = {
+    'pyside6/qt6core.dll': 'qt',
+    'pyside6/qt6gui.dll': 'qt',
+    'pyside6/qt6widgets.dll': 'qt',
+    'pyside6/plugins/platforms/qwindows.dll': 'qt',
+    'pyside6/qtcore.pyd': 'pyside6',
+    'pyside6/qtgui.pyd': 'pyside6',
+    'pyside6/qtwidgets.pyd': 'pyside6',
+    'shiboken6/shiboken.pyd': 'shiboken6',
+    'shiboken6/shiboken6.abi3.dll': 'shiboken6',
+}
 
 
 def _digest(value):
@@ -51,6 +63,32 @@ def _property_map(values):
     return result
 
 
+def _principal(path):
+    name = PurePosixPath(path).name
+    if re.fullmatch(r'python\d+\.dll', name, re.IGNORECASE):
+        return 'python', 'validated frozen CPython self-test'
+    if path.casefold() == 'tools/uv.exe':
+        return 'uv', 'builder-verified bundled uv binary'
+    if _TCL_LIBRARY.fullmatch(name):
+        return 'tcl', 'validated frozen Tcl self-test'
+    if _TK_LIBRARY.fullmatch(name):
+        return 'tk', 'validated frozen Tk self-test'
+    if path.casefold() in _QT_NATIVE:
+        return _QT_NATIVE[path.casefold()], 'validated frozen Qt self-test'
+    return None, 'PE file version resource'
+
+
+def _required_native(paths, frontend):
+    paths = {path.casefold() for path in paths}
+    principals = {_principal(path)[0] for path in paths}
+    if not {'python', 'uv'} <= principals:
+        return False
+    if frontend == 'qt-widgets':
+        return (_QT_NATIVE.keys() <= paths and not {'tcl', 'tk'} & principals
+                and not any(PurePosixPath(path).name == '_tkinter.pyd' for path in paths))
+    return frontend == 'tk' and {'tcl', 'tk'} <= principals and not _QT_NATIVE.keys() & paths
+
+
 def make_sbom(*, build_info, executable_digest, native_files, runtime_packages,
               runtime_lock_digest, versions):
     from scripts.ci_artifact import validate_build_info
@@ -58,10 +96,12 @@ def make_sbom(*, build_info, executable_digest, native_files, runtime_packages,
     validate_build_info(build_info)
     _digest(executable_digest)
     _digest(runtime_lock_digest)
+    frontend = 'qt-widgets' if 'qt' in versions else 'tk'
+    gui_versions = ('qt', 'pyside6', 'shiboken6') if frontend == 'qt-widgets' else ('tcl', 'tk')
     if any(not re.fullmatch(r'\d+\.\d+\.\d+', str(versions.get(key, '')))
-           for key in ('python', 'tcl', 'tk', 'uv', 'pyinstaller')):
-        raise ValueError('SBOM requires observed interpreter, Tcl/Tk, uv and builder versions.')
-    components, seen, principals = [], set(), set()
+           for key in ('python', 'uv', 'pyinstaller', *gui_versions)):
+        raise ValueError('SBOM requires observed interpreter, GUI, uv and builder versions.')
+    components, seen = [], set()
     for entry in sorted(native_files, key=lambda item: item['path']):
         path = _native_path(entry['path'])
         if path.casefold() in seen:
@@ -70,19 +110,8 @@ def make_sbom(*, build_info, executable_digest, native_files, runtime_packages,
         if type(entry.get('size_bytes')) is not int or entry['size_bytes'] < 1:
             raise ValueError('Native inventory must record actual nonempty bytes.')
         name = PurePosixPath(path).name
-        version, source = entry.get('file_version'), 'PE file version resource'
-        if re.fullmatch(r'python\d+\.dll', name, re.IGNORECASE):
-            version, source = versions['python'], 'validated frozen CPython self-test'
-            principals.add('python')
-        elif re.fullmatch(r'tcl\d+t?\.dll', name, re.IGNORECASE):
-            version, source = versions['tcl'], 'validated frozen Tcl self-test'
-            principals.add('tcl')
-        elif _TK_LIBRARY.fullmatch(name):
-            version, source = versions['tk'], 'validated frozen Tk self-test'
-            principals.add('tk')
-        elif path.casefold() == 'tools/uv.exe':
-            version, source = versions['uv'], 'builder-verified bundled uv binary'
-            principals.add('uv')
+        principal, source = _principal(path)
+        version = versions.get(principal, entry.get('file_version'))
         properties = {
             'spt:delivery': 'bundled-native', 'spt:archive_path': path,
             'spt:size_bytes': entry['size_bytes'],
@@ -97,8 +126,8 @@ def make_sbom(*, build_info, executable_digest, native_files, runtime_packages,
         if version:
             component['version'] = str(version)
         components.append(component)
-    if principals != {'python', 'tcl', 'tk', 'uv'}:
-        raise ValueError('Native SBOM is missing bundled CPython, Tcl/Tk or uv.')
+    if not _required_native(seen, frontend):
+        raise ValueError('SBOM lacks its required native GUI inventory or includes a mixed GUI.')
     if not {'playwright', 'openpyxl'} <= runtime_packages.keys():
         raise ValueError('SBOM is missing the managed worker dependency scope.')
     for name, version in sorted(runtime_packages.items()):
@@ -126,6 +155,7 @@ def make_sbom(*, build_info, executable_digest, native_files, runtime_packages,
                 'spt:run_id': build_info['run_id'], 'spt:run_attempt': build_info['run_attempt'],
                 'spt:runtime_lock_sha256': runtime_lock_digest,
                 'spt:native_audit_coverage': NATIVE_COVERAGE,
+                'spt:frontend': frontend,
             }),
         },
         'components': components,
@@ -134,11 +164,7 @@ def make_sbom(*, build_info, executable_digest, native_files, runtime_packages,
     }
 
 
-def validate_sbom(data, *, build_info, executable_digest):
-    """Check distribution binding using only stdlib on the provenance runner."""
-    from scripts.ci_artifact import validate_build_info
-
-    validate_build_info(build_info)
+def _validated_frontend(data, build_info, executable_digest, frontend):
     if (not isinstance(data, dict) or data.get('bomFormat') != 'CycloneDX'
             or data.get('specVersion') != '1.6' or type(data.get('version')) is not int
             or data['version'] != 1 or not isinstance(data.get('metadata'), dict)):
@@ -149,11 +175,23 @@ def validate_sbom(data, *, build_info, executable_digest):
             or component.get('hashes') != [{'alg': 'SHA-256', 'content': _digest(executable_digest)}]):
         raise ValueError('Distribution SBOM does not match the executable and build identity.')
     properties = _property_map(metadata.get('properties'))
+    recorded_frontend = properties.get('spt:frontend', 'tk')
+    if frontend is not None and frontend != recorded_frontend:
+        raise ValueError('Distribution SBOM frontend does not match the frozen report.')
     if (properties.get('spt:run_id') != build_info['run_id']
             or properties.get('spt:run_attempt') != str(build_info['run_attempt'])
             or properties.get('spt:native_audit_coverage') != NATIVE_COVERAGE):
         raise ValueError('Distribution SBOM run identity or audit coverage is invalid.')
     _digest(properties.get('spt:runtime_lock_sha256'))
+    return recorded_frontend
+
+
+def validate_sbom(data, *, build_info, executable_digest, frontend=None):
+    """Check distribution binding using only stdlib on the provenance runner."""
+    from scripts.ci_artifact import validate_build_info
+
+    validate_build_info(build_info)
+    recorded_frontend = _validated_frontend(data, build_info, executable_digest, frontend)
     components = data.get('components')
     if not isinstance(components, list) or not components:
         raise ValueError('Distribution SBOM has no native or worker components.')
@@ -180,11 +218,7 @@ def validate_sbom(data, *, build_info, executable_digest):
             worker[item.get('name')] = item.get('version')
         else:
             raise ValueError('Distribution SBOM contains an unknown delivery scope.')
-    names = [PurePosixPath(path).name for path in native]
-    if (len(native) != len(set(native)) or 'tools/uv.exe' not in native
-            or not any(re.fullmatch(r'python\d+\.dll', name) for name in names)
-            or not any(re.fullmatch(r'tcl\d+t?\.dll', name) for name in names)
-            or not any(_TK_LIBRARY.fullmatch(name) for name in names)
+    if (len(native) != len(set(native)) or not _required_native(native, recorded_frontend)
             or not {'playwright', 'openpyxl'} <= worker.keys()):
         raise ValueError('Distribution SBOM lacks its required native and worker inventory.')
 
@@ -227,7 +261,7 @@ def create(folder, python_version):
     from spt_desktop.runtime import UV_VERSION
 
     folder = Path(folder)
-    report = checked_report(folder, python_version)
+    report = checked_report(folder, python_version, require_qt=True)
     identity = checked_build_info(folder)
     executable = folder / 'SPTDownloader.exe'
     root = Path(__file__).resolve().parents[1]
@@ -246,9 +280,9 @@ def create(folder, python_version):
         build_info=identity, executable_digest=digest,
         native_files=native_inventory(executable), runtime_packages=packages,
         runtime_lock_digest=hashlib.sha256(lock).hexdigest(),
-        versions={'python': report['python'], 'tcl': report['tcl'], 'tk': report['tk'],
+        versions={**{key: report[key] for key in ('python', 'qt', 'pyside6', 'shiboken6')},
                   'uv': UV_VERSION, 'pyinstaller': importlib.metadata.version('pyinstaller')})
-    validate_sbom(data, build_info=identity, executable_digest=digest)
+    validate_sbom(data, build_info=identity, executable_digest=digest, frontend=report['frontend'])
     (folder / 'distribution-sbom.json').write_text(json.dumps(data, indent=2) + '\n', encoding='utf-8')
 
 

@@ -1,0 +1,59 @@
+name: Windows Qt desktop
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/desktop-qt.yml'
+      - 'locks/desktop-qt-windows.txt'
+      - 'spt_desktop/**'
+      - 'spt_qt.py'
+      - 'resources/ui/**'
+      - 'tests/test_qt_desktop.py'
+      - 'tests/test_workspace_inventory.py'
+
+permissions:
+  contents: read
+
+jobs:
+  qt:
+    name: Qt desktop behavior
+    runs-on: windows-2022
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: '0.14.0'
+          checksum: '4599e5fcab7f4eb1c1524c2ead0a95f825971b5d32015cdc22477193b4b7e27f'
+          python-version: '3.14.8'
+      - name: Install locked wheels
+        run: |
+          uv python install 'cpython-3.14.8-windows-x86_64-none' --no-bin --no-registry
+          uv venv --managed-python --python '3.14.8+gil' .qt
+          uv pip sync --python .qt/Scripts/python.exe --require-hashes --only-binary :all: locks/test.txt locks/desktop-qt-windows.txt
+          uv pip check --python .qt/Scripts/python.exe
+      - name: Exercise Qt Widgets with synthetic data
+        env:
+          PYTHONUTF8: '1'
+          SPT_QT_TEST_REQUIRED: '1'
+          SPT_QT_LAYOUT_ARTIFACT: ${{ runner.temp }}/qt-layout/layout-b-qt.png
+        run: .qt/Scripts/python.exe -m pytest tests/test_qt_desktop.py tests/test_workspace_inventory.py -q
+      - name: Check reflow and keyboard at 200% Qt scale
+        env:
+          PYTHONUTF8: '1'
+          SPT_QT_TEST_REQUIRED: '1'
+          QT_SCALE_FACTOR: '2'
+          SPT_QT_LAYOUT_ARTIFACT: ${{ runner.temp }}/qt-layout/layout-b-qt-200.png
+        run: |
+          .qt/Scripts/python.exe -m pytest tests/test_qt_desktop.py -q -k "layout_b_reflows or selection_dialog_keyboard"
+      - name: Upload synthetic Layout B preview
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: qt-layout-preview
+          path: ${{ runner.temp }}/qt-layout/
+          if-no-files-found: error

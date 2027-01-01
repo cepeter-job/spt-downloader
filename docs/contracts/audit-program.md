@@ -78,7 +78,9 @@ remains a separate local-file action.
   month). The controller verifies the confirmation packet against the job-start
   `upload_fields`; the affirmative reply echoes that same snapshot, and any
   mismatch refuses agreement before dispatch. Templates, drafts and folder scans
-  never trigger automatic upload.
+  never trigger automatic upload. In Qt, switching to another case clears the
+  cached label and all upload defaults derived from it, even after a declined
+  upload. Selecting a file in the new case does not supply a label.
 - Before confirmation and before dispatch, verify the selected absolute file and
   every ancestor path are regular non-reparse paths with pinned filesystem
   identities, within live-verified type and size limits. After confirmation and
@@ -614,7 +616,22 @@ is `CANCELLED`.
 
 ## Live form load
 
-**Pilih Wajib Pajak** shows cases from the Coretax **Kasus Saya** picker whose
+Qt's **Audit Program Generator** uses the case and tax year selected in the
+main workspace. It opens only for the `Create Audit Program` workflow step and
+shows the selected scope directly. Without a previously committed live load
+with valid provenance, **Muat Data Live Coretax** requires a fresh, complete
+read of **Kasus Saya**. It must match the selected NPWP, taxpayer name, case
+number, year and workflow step before the worker uses the verified
+`AggregateIdentifier`. A partial, stopped, failed or mismatched lookup does
+not start the form load. A failed or stopped first load does not bind its URL
+for retry. A mapping refusal retains that URL only for read-only catalog sync.
+Before acknowledging the live form, Qt checks that its validated start and
+end periods include the selected tax year. A cross-year range can qualify.
+A mismatch refuses the receipt, clears any previous write authorization, and
+shows the period mismatch. To switch cases, close the editor and change the
+selection in the main workspace.
+
+In legacy Tk, **Pilih Wajib Pajak** shows cases from the Coretax **Kasus Saya** picker whose
 workflow step is exactly `Create Audit Program`. Confirming a case uses its
 `AggregateIdentifier` in `/case-management/id-ID/case-routing/{case}` and
 starts the read-only live load. The case link is read-only, and opening a local
@@ -644,7 +661,8 @@ block. The Simpan payload builder refuses a draft whose working-paper selection
 differs from the loaded record's own non-empty selection, so the posted selection
 is always the verified source selection. Before
 a successful live load commits, every action button and the section navigator
-are disabled; **Pilih Wajib Pajak** and **Muat Data Live Coretax** remain available (and **Hentikan
+are disabled; **Muat Data Live Coretax** remains available (also **Pilih Wajib
+Pajak** in Tk, and **Hentikan
 Proses** while a job is active). This includes **Simpan Template**, **Load
 Template**, **Sync Data Coretax**, all position, description
 and borrow-document row buttons, **Unggah Lampiran**, **Hapus Lampiran**,
@@ -804,6 +822,16 @@ A reported success is not proof of persistence until the same record is read
 back through the reviewed form-load path.
 
 ## UI and tests
+
+The opt-in Qt workspace opens the same seven-section editor using the verified
+case picker and the existing controller. It stages a private load receipt and
+opens editing only after the controller reports `COMPLETE`. Simpan and
+Lampiran previews require a separate, default-No decision; an attachment
+deletion changes only the local list until the operator confirms a Simpan
+preview that includes it. The two desktop editors share preview text and
+upload field validation. The Qt tests cover accepted and refused Stop after a
+staged load, read-only catalog recovery, private Lampiran consent, and the
+do-not-reupload message after an uncertain upload.
 
 The desktop editor saves local JSON drafts and posts through **Posting KKP ke
 Coretax** after explicit confirmation. Synthetic tests cover form-load and

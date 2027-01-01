@@ -1,5 +1,6 @@
 """Job-bound consent; private return identifiers never travel on stdout/stdin."""
 from copy import deepcopy
+from datetime import datetime
 import json
 import os
 from pathlib import Path
@@ -27,6 +28,7 @@ START_FRAME_LIMIT = 32768
 MY_CASE_PAGE_LIMIT = 50
 MY_CASE_PAGE_SIZE = 10
 AUDIT_PROGRAM_CASE_PATH = '/case-management/id-ID/case-routing/'
+AUDIT_PROGRAM_CASE_STEP = 'Create Audit Program'
 MY_CASE_PICKER_ROUTES = {
     'audit_program': CORETAX_ORIGIN + AUDIT_PROGRAM_CASE_PATH,
     'kkp': CORETAX_ORIGIN + KKP_CASE_PATH,
@@ -170,21 +172,36 @@ def _valid_my_case_display(name, year, number):
 
 
 def validate_my_case_row(row):
-    if (not isinstance(row, list) or len(row) != 5
+    if (not isinstance(row, list) or len(row) not in (5, 6)
             or not isinstance(row[0], str)
             or not re.fullmatch(r'[0-9]{16}', row[0])
             or not _valid_my_case_display(*row[1:4])
             or not _valid_my_case_text(row[4]) or not row[4].strip()):
         raise ValueError('Invalid case list row')
+    if len(row) == 6:
+        due_date = row[5]
+        if not isinstance(due_date, str) or not re.fullmatch(
+                r'[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}'
+                r'(?:\.[0-9]{1,7})?(?:Z|[+-][0-9]{2}:[0-5][0-9])?', due_date):
+            raise ValueError('Invalid case due date')
+        try:
+            datetime.fromisoformat(due_date)
+        except ValueError:
+            raise ValueError('Invalid case due date') from None
 
 
 def _validate_case_picker_rows(rows, selection):
     route = re.compile(re.escape(MY_CASE_PICKER_ROUTES[selection]) + GUID)
+    fields = {'url', 'taxpayer_name', 'tax_year', 'case_number'}
+    if selection == 'audit_program':
+        fields.add('npwp')
     for item in rows:
         if (not isinstance(item, dict)
-                or set(item) != {'url', 'taxpayer_name', 'tax_year', 'case_number'}
+                or set(item) != fields
                 or not isinstance(item['url'], str)
                 or not route.fullmatch(item['url'])
+                or (selection == 'audit_program'
+                    and (not isinstance(item['npwp'], str) or not re.fullmatch(r'[0-9]{16}', item['npwp'])))
                 or not _valid_my_case_display(item['taxpayer_name'], item['tax_year'], item['case_number'])):
             raise ValueError('Invalid case picker row')
     if (len({item['url'] for item in rows}) != len(rows)

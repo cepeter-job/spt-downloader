@@ -1,8 +1,11 @@
 """The frozen GUI payload is explicit; no outputs or browser profiles are globbed."""
 import importlib
 import importlib.util
+import json
+
 import pytest
 from spt_desktop.runtime import WORKER_FILES
+from support_build_reports import qt_report, report
 
 
 def builder():
@@ -19,12 +22,112 @@ def test_packaging_command_is_thin_windowed_and_explicit(tmp_path):
     assert set(data)==expected
     assert not any('*' in arg for arg in command)
     exclusions=[command[i+1] for i,v in enumerate(command) if v=='--exclude-module']
-    assert {'playwright','openpyxl','pytest'}.issubset(exclusions)
+    assert {'playwright','openpyxl','pytest','tkinter'}.issubset(exclusions)
+    assert command[command.index('--name') + 1] == 'SPTDownloader'
+    assert command[-1] == str(tmp_path/'source'/'spt_qt.py')
 
 
+@pytest.mark.parametrize('repository,event,ref,enabled', [
+    ('cepeter-job/spt-downloader', 'push', 'refs/heads/main', True),
+    ('cepeter/spt-downloader-pyside6', 'push', 'refs/heads/main', False),
+    ('cepeter-job/spt-downloader', 'pull_request', 'refs/pull/698/merge', False),
+    ('cepeter-job/spt-downloader', 'workflow_dispatch', 'refs/heads/main', False),
+])
+def test_pyinstaller_embeds_update_channel_only_for_upstream_main(
+        tmp_path, monkeypatch, repository, event, ref, enabled):
+    from pathlib import Path
+    from spt_desktop.build_info import UPSTREAM_UPDATE_MARKER
+
+    module = builder()
+    identity = qt_report()['build_info']
+    monkeypatch.setenv('GITHUB_ACTIONS', 'true')
+    monkeypatch.setenv('GITHUB_REPOSITORY', repository)
+    monkeypatch.setenv('GITHUB_EVENT_NAME', event)
+    monkeypatch.setenv('GITHUB_REF', ref)
+    monkeypatch.setattr(module, 'prepare_build', lambda _profile: tmp_path / 'uv.exe')
+    monkeypatch.setattr(module, 'read_build_info', lambda _root: identity)
+    invocations = []
+
+    class PackagingStopped(Exception):
+        pass
+
+    def run(command, **_kwargs):
+        invocations.append(command)
+        markers = [Path(command[i + 1].rsplit(';', 1)[0]) for i, arg in enumerate(command)
+                   if arg == '--add-data' and UPSTREAM_UPDATE_MARKER in command[i + 1]]
+        assert len(markers) == int(enabled)
+        if markers:
+            assert markers[0].read_bytes() == identity['commit'].encode('ascii')
+        raise PackagingStopped
+
+    monkeypatch.setattr(module.subprocess, 'run', run)
+    with pytest.raises(PackagingStopped):
+        module.build(tmp_path / 'dist')
+    assert len(invocations) == 1
 
 
-from support_build_reports import report
+def test_frozen_layout_b_report_requires_native_qt_evidence():
+    data = qt_report()
+    builder().validate_qt_report(data)
+    for field, wrong in (
+        ('frontend', 'tk'), ('platform', 'offscreen'), ('selection_sorting', 1),
+        ('checks', {'layout_b_wide': True, 'layout_b_compact': True, 'stop_visible': False}),
+        ('free_threaded', True), ('build_info', None), ('shiboken6', '6.12.0'),
+        ('upstream_update_channel', 0),
+        ('diagnostics', {'schema': 1, 'safe_logging': False}),
+    ):
+        with pytest.raises(RuntimeError, match='Qt self-test'):
+            builder().validate_qt_report({**data, field: wrong})
+
+
+@pytest.mark.parametrize('repository,expected', [
+    ('cepeter/spt-downloader-pyside6', 'cepeter/spt-downloader-pyside6'),
+    ('cepeter-job/spt-downloader', 'cepeter-job/spt-downloader'),
+    (None, 'cepeter-job/spt-downloader'),
+    ('owner/repo\nFake notice', 'cepeter-job/spt-downloader'),
+])
+def test_application_source_url_names_the_build_repository(monkeypatch, repository, expected):
+    if repository is None:
+        monkeypatch.delenv('GITHUB_REPOSITORY', raising=False)
+    else:
+        monkeypatch.setenv('GITHUB_REPOSITORY', repository)
+    commit = qt_report()['build_info']['commit']
+    assert builder().application_source_url(commit) == f'https://github.com/{expected}/tree/{commit}'
+
+
+def test_readback_reopens_the_downloaded_exe_and_rejects_different_build(tmp_path, monkeypatch):
+    build = builder()
+    packaged = qt_report()
+    (tmp_path / 'build-selftest.json').write_text(
+        json.dumps({**packaged, 'build_profile': 'production'}), encoding='utf-8')
+    report_path = tmp_path / 'replayed.json'
+
+    def exercise(executable, destination):
+        assert executable == tmp_path / 'SPTDownloader.exe' and destination == report_path
+        return packaged
+
+    monkeypatch.setattr(build, 'exercise_executable', exercise)
+    build.replay_executable(tmp_path, report_path, 'production')
+    packaged['build_info']['run_attempt'] += 1
+    with pytest.raises(RuntimeError, match='reproduce'):
+        build.replay_executable(tmp_path, report_path, 'production')
+
+
+def test_source_and_frozen_reports_must_match(tmp_path):
+    frozen = {**qt_report(), 'upstream_update_channel': True}
+    source = {**frozen, 'frozen': False, 'uv_bundled': False, 'upstream_update_channel': False}
+    path = tmp_path / 'source.json'
+    path.write_text(json.dumps(source), encoding='utf-8')
+    build = builder()
+    build.compare_source_report(path, frozen)
+    path.write_text(json.dumps(dict(source, upstream_update_channel=True)), encoding='utf-8')
+    with pytest.raises(RuntimeError, match='source and frozen'):
+        build.compare_source_report(path, frozen)
+    source['shiboken6'] = '6.12.0'
+    path.write_text(json.dumps(source), encoding='utf-8')
+    with pytest.raises(RuntimeError, match='source and frozen'):
+        build.compare_source_report(path, frozen)
+
 
 def test_frozen_gate_accepts_complete_observed_chronological_sorting():
     builder().validate_report(report())

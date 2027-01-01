@@ -11,9 +11,9 @@ from coretax_browser import CaptureCancelled
 from coretax_portal_request import (CORETAX_BROWSER_REQUEST_ABORTABLE, CORETAX_SESSION_PREFIX,
                                     dispose_owned_document)
 from coretax_transport import system_ca_manager
-from .auth import AuthBlocked, CORETAX_ORIGIN, authenticate_owned
+from .auth import AuthBlocked, CORETAX_ORIGIN, CoretaxAuthorizeUnavailable, authenticate_owned
 from .interaction import (
-    MY_CASE_PAGE_LIMIT, MY_CASE_PAGE_SIZE, MY_CASE_PICKER_ROUTES,
+    AUDIT_PROGRAM_CASE_STEP, MY_CASE_PAGE_LIMIT, MY_CASE_PAGE_SIZE, MY_CASE_PICKER_ROUTES,
     validate_my_case_row, write_my_cases_result,
 )
 from .json_policy import strict_object_pairs
@@ -25,7 +25,6 @@ _LIST_URL = f'{CORETAX_ORIGIN}/casemanagement/api/caselist/mycases'
 _PROCESSING_LIST_URL = f'{CORETAX_ORIGIN}/casemanagement/api/caseprocessingrequest/getcaseprocessingrequests'
 _CASE_TYPE = 'Pemeriksaan Lengkap di KPP'
 _CASE_STATUS = 'In Progress'
-_AUDIT_PROGRAM_STEP = 'Create Audit Program'
 _COLUMNS = ('MainTaxpayerTIN', 'MainTaxpayerName', 'CaseNumber', 'WorkflowStep')
 _NEXT = 'csm-my-cases-list-grid p-paginator button.p-paginator-next'
 _REFRESH = 'csm-my-cases-list-grid button:has(span.pi-refresh)'
@@ -327,7 +326,7 @@ def _admit_case_page(data, seen_numbers, seen_ids):
 
 def _eligible_cases(admitted, selection):
     if selection == 'audit_program':
-        return [row for row in admitted if row['WorkflowStep'] == _AUDIT_PROGRAM_STEP]
+        return [row for row in admitted if row['WorkflowStep'] == AUDIT_PROGRAM_CASE_STEP]
     return admitted
 
 
@@ -336,8 +335,16 @@ def _project_admitted_page(admitted, selection):
     for raw in admitted:
         row = _project(raw)
         if selection is not None:
+            npwp, name, year, number, _step = row
             row = {'url': MY_CASE_PICKER_ROUTES[selection] + raw['AggregateIdentifier'],
-                   'taxpayer_name': row[1], 'tax_year': row[2], 'case_number': row[3]}
+                   'taxpayer_name': name, 'tax_year': year, 'case_number': number}
+            if selection == 'audit_program':
+                row['npwp'] = npwp
+        else:
+            due_date = raw.get('TopDueDate')
+            if due_date not in (None, '', '0001-01-01T00:00:00'):
+                row.append(due_date)
+                validate_my_case_row(row)
         page_rows.append(row)
     return page_rows
 
@@ -631,9 +638,9 @@ def run_my_cases(payload, root, job_id, browser, headless, emit, check_cancel, p
         if kind == 'login_required':
             emit({'job_id': job_id, 'type': kind, 'stage': 'authentication', 'percent': 0})
 
-    def finish(status, code):
+    def finish(status, code, **fields):
         emit({'job_id': job_id, 'type': 'terminal', 'stage': 'finished',
-              'status': status, 'percent': 100 if status == 'COMPLETE' else 0})
+              'status': status, 'percent': 100 if status == 'COMPLETE' else 0, **fields})
         return code
 
     try:
@@ -646,17 +653,22 @@ def run_my_cases(payload, root, job_id, browser, headless, emit, check_cancel, p
         with (temporary_profile(root, 'login-run') as profile,
               system_ca_manager(playwright_factory()) as playwright):
             context, page = authenticate_owned(playwright, profile, browser, headless,
-                                               login_required, check_cancel, account=account)
+                                                login_required, check_cancel, account=account)
             try:
                 result = _read_live(page, check_cancel, selection=selection)
+                bound = (selection is None and account
+                         and getattr(context, '_spt_saved_login_account', None) == account)
             finally:
                 context.close()
         check_cancel()
         write_my_cases_result(root / 'jobs' / job_id, job_id, result, selection=selection)
         check_cancel()
-        return finish('PARTIAL', 2) if result['partial'] else finish('COMPLETE', 0)
+        fields = {'case_account_bound': True} if bound else {}
+        return finish('PARTIAL', 2, **fields) if result['partial'] else finish('COMPLETE', 0, **fields)
     except CaptureCancelled:
         return finish('CANCELLED', 4)
+    except CoretaxAuthorizeUnavailable:
+        return finish('BLOCKED', 3, message_code='my_cases.auth_http_500')
     except AuthBlocked:
         return finish('BLOCKED', 3)
     except Exception:

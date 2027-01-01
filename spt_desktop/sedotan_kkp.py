@@ -4,7 +4,7 @@ import argparse
 from collections import defaultdict
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
-from hashlib import file_digest
+from hashlib import file_digest, sha256
 import json
 import os
 from pathlib import Path
@@ -23,10 +23,12 @@ from openpyxl.utils.exceptions import InvalidFileException
 from coretax_exporter import read_workbook_proof, workbook_groups
 from coretax_resume_layout import summary_scope
 from spt_desktop import MergeSedotanStatus
+from spt_desktop.inventory_ranking import _selection_latest_period, _selection_model_key
 from spt_desktop.output_windows import (DirectoryGuard, delete_verified, locked_file,
                                         move_no_replace)
-from spt_desktop.paths import reject_windows_device_component
-from spt_desktop.sedotan_kkp_mpn import SCHEDULE_STARTS, InvalidMpnInput, integrate_mpn, read_mpn_source
+from spt_desktop.paths import FAKTUR_OUTPUT_FOLDER, reject_windows_device_component
+from spt_desktop.sedotan_kkp_mpn import (SCHEDULE_STARTS, InvalidMpnInput, checked_mpn_rows,
+                                       integrate_mpn, read_mpn_source)
 from spt_desktop.sedotan_kkp_package import check_package
 from spt_desktop.sedotan_kkp_projection import _REVIEW_SHEETS, populate, source_layout_matches
 
@@ -38,6 +40,16 @@ _FAMILIES = {
 }
 _UNREADABLE = (OSError, ValueError, KeyError, TypeError, IndexError, OverflowError,
                RuntimeError, InvalidFileException, BadZipFile, ZipError, SyntaxError)
+
+
+class ConsolidationGateError(ValueError):
+    """A fixed-code coverage/source gate refused KKP consolidation."""
+
+    def __init__(self, code, message):
+        super().__init__(message)
+        self.code = code
+
+
 _PERIOD = re.compile(r'([0-9]{4})-(0[1-9]|1[0-2])')
 _MONTHS = ('Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni',
            'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember')
@@ -374,13 +386,11 @@ def _month(family, period, year):
 
 
 def _rank(model):
-    if model.casefold() == 'normal':
+    key = _selection_model_key(model) if isinstance(model, str) else (2,)
+    if key[0] == 0:
         return (0, '')
-    match = re.fullmatch(r'(?:amendment |pembetulan (?:ke-)?)([0-9]+)', model, re.IGNORECASE)
-    if match:
-        digits = match[1].lstrip('0')
-        if digits:
-            return len(digits), digits
+    if key[0] == 1 and key[2] != '0':
+        return key[1:]
     return None
 
 
@@ -423,17 +433,55 @@ def _indexed_candidates(scope, npwp, year):
     index_path = scope / 'resume.xlsx'
     try:
         with locked_file(index_path) as stream:
-            check_package(stream)
-            workbook = load_workbook(stream, read_only=True, keep_links=False)
-            try:
-                proof = summary_scope(workbook)
-                if (proof['npwp'], proof['year'], proof['year_basis']) != (npwp, year, 'period'):
-                    raise ValueError('Resume scope differs from the selected taxpayer and year')
-                return _index_rows(workbook['Daftar SPT'])
-            finally:
-                workbook.close()
+            return _resume_index_rows(stream, npwp, year)
     except FileNotFoundError:
         return []
+
+
+def _resume_index_rows(stream, npwp, year):
+    check_package(stream)
+    workbook = load_workbook(stream, read_only=True, keep_links=False)
+    try:
+        proof = summary_scope(workbook)
+        if (proof['npwp'], proof['year'], proof['year_basis']) != (npwp, year, 'period'):
+            raise ValueError('Resume scope differs from the selected taxpayer and year')
+        return _index_rows(workbook['Daftar SPT'])
+    finally:
+        workbook.close()
+
+
+def _consolidation_period(family, period, year):
+    if family not in _FAMILIES or not isinstance(period, str):
+        return None
+    normalized = _selection_latest_period(family, period.strip(), str(year))
+    if normalized is not None:
+        if normalized[0] == year:
+            return family, 0 if family == 'PPh Badan' else normalized[1]
+        return None
+    month = _month(family, period, year)
+    return (family, month) if month is not None else None
+
+
+def _index_entry_map(entries, year):
+    index = defaultdict(list)
+    for entry in entries:
+        period = _consolidation_period(entry.family, entry.period, year)
+        if period is not None:
+            index[period].append((_rank(entry.model), entry))
+    return index
+
+
+def _validate_consolidation_index(index, meta, year):
+    period = _consolidation_period(meta.get('Jenis Pajak'), meta.get('Masa Pajak'), year)
+    required_rank = _rank(meta.get('Model SPT'))
+    seen = set()
+    for rank, entry in index.get(period, ()):
+        if (rank is None or required_rank is None or rank in seen or rank > required_rank
+                or (rank == required_rank and not entry.matches(meta))):
+            raise ConsolidationGateError(
+                'resume_index_mismatch',
+                'Resume index contradicts the required latest SPT workbook')
+        seen.add(rank)
 
 
 def _index_rows(sheet):
@@ -514,6 +562,220 @@ def _read_indexed_return(path, index, scope, npwp, year, key, highest, budget):
         return record
     record.workbook.close()
     return None
+
+
+def _consolidation_workbook(folder, name, record):
+    path = folder / name
+    try:
+        path.lstat()
+    except FileNotFoundError:
+        legacy = workbook_groups({'records': [record]}, legacy=True)
+        return folder / next(iter(legacy))
+    return path
+
+
+def _read_consolidation_return(stack, path, expected_record, scope, budget, digest):
+    stream = stack.enter_context(locked_file(path))
+    budget.consume(*check_package(stream))
+    workbook = load_workbook(stream, keep_links=False)
+    stack.callback(workbook.close)
+    proof = read_workbook_proof(workbook)
+    if (not proof or [proof['npwp'], proof['year'], proof['year_basis']] != scope
+            or len(proof['records']) != 1):
+        raise ValueError('Consolidation workbook does not match the selected scope')
+    record = proof['records'][0]
+    if (not record['capture_complete'] or not record['sections']
+            or record.get('record_id') != expected_record['record_id']
+            or record['meta'] != expected_record['meta']
+            or record.get('source_status', 'SPT Dilaporkan') != 'SPT Dilaporkan'):
+        raise ValueError('A required latest SPT workbook is incomplete or has changed')
+    stream.seek(0)
+    digest.update(file_digest(stream, 'sha256').digest())
+    return record, workbook
+
+
+def _hold_required_returns(stack, guard, folder, records, scope, digest, cancelled, index):
+    from spt_desktop.output import _directories
+
+    sources, verified = {}, []
+    budget = _SourceBudget()
+    for name, group in workbook_groups({'records': records}).items():
+        _check_cancel(cancelled)
+        if len(group) != 1:
+            raise ValueError('Required latest returns share one workbook path')
+        path = _consolidation_workbook(folder, name, group[0])
+        guard.include(_directories(path.parent))
+        record, workbook = _read_consolidation_return(stack, path, group[0], scope, budget, digest)
+        _validate_consolidation_index(index, record['meta'], scope[1])
+        verified.append(record)
+        meta = record['meta']
+        family = meta['Jenis Pajak']
+        if family not in _FAMILIES:
+            continue
+        month = _month(family, meta['Masa Pajak'], scope[1])
+        rank = _rank(meta['Model SPT'])
+        if (month is None or rank is None or (family, month) in sources
+                or not source_layout_matches(workbook, family, scope[0])):
+            raise ValueError('Latest SPT cannot be mapped uniquely to the consolidation template')
+        sources[family, month] = Return(path.relative_to(folder), meta, workbook, rank)
+    if not sources:
+        raise ValueError('No supported SPT is available for consolidation')
+    return sources, verified
+
+
+def _coverage_tool(coverage, tool, missing_code):
+    tools = coverage.get('tools') if isinstance(coverage, dict) else None
+    section = tools.get(tool) if isinstance(tools, dict) else None
+    if not isinstance(section, dict):
+        raise ConsolidationGateError(missing_code, f'{tool.upper()} coverage is missing')
+    return section
+
+
+def _verify_mpn_gate(coverage, year, actual_digest, monitor_job, *, row_count, actual_bytes):
+    section = _coverage_tool(coverage, 'mpn', 'mpn_coverage_missing')
+    if section.get('state') != 'complete' or section.get('proof_status') != 'COMPLETE':
+        raise ConsolidationGateError('mpn_proof_incomplete', 'MPN coverage is not complete')
+    if monitor_job is not None and section.get('job_id') != monitor_job:
+        raise ConsolidationGateError('mpn_monitor_incomplete', 'MPN coverage job does not match its monitor')
+    artifact = section.get('workbook')
+    if (not isinstance(artifact, dict) or artifact.get('path') != f'MPN_{year}.xlsx'
+            or artifact.get('sha256') != actual_digest
+            or artifact.get('bytes') != actual_bytes
+            or section.get('row_count') != row_count):
+        raise ConsolidationGateError('mpn_coverage_digest_mismatch',
+                                     'MPN workbook proof or metadata changed after coverage was written')
+
+
+def _verify_faktur_gate(coverage, receipt):
+    section = _coverage_tool(coverage, 'faktur', 'faktur_coverage_missing')
+    if not receipt.audit_complete:
+        raise ConsolidationGateError('faktur_audit_incomplete', 'Faktur audit is not complete')
+    if section.get('state') != 'complete' or section.get('audit_complete') is not True:
+        raise ConsolidationGateError('faktur_coverage_missing', 'Faktur coverage is not complete')
+    audit = section.get('audit')
+    workbook = section.get('workbook')
+    if (not isinstance(audit, dict) or audit.get('sha256') != receipt.audit_sha256
+            or audit.get('bytes') != receipt.audit_bytes
+            or not isinstance(workbook, dict)
+            or workbook.get('sha256') != receipt.workbook_sha256
+            or workbook.get('bytes') != receipt.workbook_bytes
+            or section.get('month_role_rows') != receipt.month_role_rows
+            or section.get('complete_rows') != receipt.complete_rows
+            or section.get('empty_rows') != receipt.empty_rows
+            or section.get('partial_rows') != receipt.partial_rows):
+        raise ConsolidationGateError('faktur_coverage_digest_mismatch',
+                                     'Faktur evidence changed after coverage was written')
+
+
+def _consolidation_monitor_jobs(workspace, npwp, year):
+    from spt_desktop.workspace_evidence import completed_download_monitor
+
+    try:
+        spt_job = completed_download_monitor(workspace, npwp, year, 'spt')
+    except ValueError as error:
+        raise ConsolidationGateError('spt_monitor_incomplete', str(error)) from error
+    try:
+        mpn_job = completed_download_monitor(workspace, npwp, year, 'mpn')
+    except ValueError as error:
+        raise ConsolidationGateError('mpn_monitor_incomplete', str(error)) from error
+    return spt_job, mpn_job
+
+
+def _read_gate_coverage(stack, workspace, npwp, year, inventory_job):
+    from spt_desktop.workspace_inventory import read_consolidation_inventory
+
+    try:
+        records, raw, coverage = read_consolidation_inventory(
+            stack, workspace, npwp, year)
+    except FileNotFoundError as error:
+        raise ConsolidationGateError('spt_coverage_missing', 'SPT coverage is missing') from error
+    except ConsolidationGateError:
+        raise
+    except ValueError as error:
+        raise ConsolidationGateError('spt_coverage_invalid', str(error)) from error
+    section = coverage.get('tools', {}).get('spt')
+    if inventory_job is not None and (
+            not isinstance(section, dict) or inventory_job != section.get('job_id')):
+        raise ConsolidationGateError(
+            'spt_monitor_incomplete',
+            'SPT coverage job does not match the completed monitor')
+    return records, raw, coverage
+
+
+def _hold_mpn_gate(stack, coverage, folder, npwp, year, mpn_job):
+    mpn_path = folder / f'MPN_{year}.xlsx'
+    try:
+        mpn = stack.enter_context(locked_file(mpn_path))
+    except FileNotFoundError as error:
+        raise ConsolidationGateError('mpn_missing', 'MPN workbook is missing') from error
+    mpn_bytes = os.fstat(mpn.fileno()).st_size
+    mpn_digest = file_digest(mpn, 'sha256').hexdigest()
+    mpn.seek(0)
+    rows = checked_mpn_rows(mpn, npwp, year)
+    mpn.seek(0)
+    _verify_mpn_gate(
+        coverage, year, mpn_digest, mpn_job,
+        row_count=len(rows), actual_bytes=mpn_bytes)
+    return rows, mpn_digest
+
+
+def _hold_faktur_gate(stack, coverage, folder, npwp, year):
+    from spt_desktop.faktur_receipt import hold_faktur_receipt
+
+    faktur_folder = folder / FAKTUR_OUTPUT_FOLDER
+    if not faktur_folder.is_dir():
+        raise ConsolidationGateError('faktur_missing', 'Faktur output folder is missing')
+    try:
+        receipt = hold_faktur_receipt(stack, faktur_folder, npwp, year)
+    except FileNotFoundError as error:
+        raise ConsolidationGateError(
+            'faktur_workbook_invalid', 'Faktur audit or workbook is missing') from error
+    except ValueError as error:
+        raise ConsolidationGateError('faktur_workbook_invalid', str(error)) from error
+    _verify_faktur_gate(coverage, receipt)
+    return receipt
+
+
+@contextmanager
+def hold_consolidation_sources(workspace, folder, npwp, year, *, expected=None, cancelled=lambda: False):
+    """Verify exact inventory selection, resume index, MPN and Faktur under custody."""
+    from spt_desktop.output import _directories
+
+    with ExitStack() as stack:
+        guard = stack.enter_context(DirectoryGuard())
+        guard.include(_directories(folder))
+        inventory_job, mpn_job = _consolidation_monitor_jobs(workspace, npwp, year)
+        records, raw, coverage = _read_gate_coverage(
+            stack, workspace, npwp, year, inventory_job)
+        resume = stack.enter_context(locked_file(folder / 'resume.xlsx'))
+        index = _index_entry_map(_resume_index_rows(resume, npwp, year), year)
+        resume.seek(0)
+        info = folder.stat()
+        digest = sha256(json.dumps((str(folder), info.st_dev, info.st_ino)).encode())
+        digest.update(sha256(raw).digest())
+        digest.update(file_digest(resume, 'sha256').digest())
+        scope = [npwp, year, 'period']
+        try:
+            sources, _verified = _hold_required_returns(
+                stack, guard, folder, records, scope, digest, cancelled, index)
+        except ConsolidationGateError:
+            raise
+        except ValueError as error:
+            raise ConsolidationGateError('spt_required_return_changed', str(error)) from error
+        _check_cancel(cancelled)
+        rows, mpn_digest = _hold_mpn_gate(
+            stack, coverage, folder, npwp, year, mpn_job)
+        digest.update(bytes.fromhex(mpn_digest))
+        faktur_receipt = _hold_faktur_gate(stack, coverage, folder, npwp, year)
+        digest.update(bytes.fromhex(faktur_receipt.audit_sha256))
+        if faktur_receipt.workbook_sha256 is not None:
+            digest.update(bytes.fromhex(faktur_receipt.workbook_sha256))
+        proof = digest.hexdigest()
+        if expected is not None and expected != proof:
+            raise ConsolidationGateError(
+                'consolidation_evidence_changed',
+                'Consolidation evidence changed since selection')
+        yield proof, sources, rows
 
 
 def _verify_staged(stream, expected):
@@ -842,8 +1104,43 @@ def _admit_destination(output, overwrite, expected_output_digest, expected_outpu
     return consent_state
 
 
+@contextmanager
+def _merge_inputs(scope, npwp, year, mpn_path, cancelled, consolidation):
+    if consolidation is not None:
+        with _hold_selected_consolidation(consolidation, scope, npwp, year, cancelled) as inputs:
+            yield inputs
+        return
+    try:
+        mpn_rows = read_mpn_source(mpn_path, npwp, year)
+    except _UNREADABLE as error:
+        raise InvalidMpnInput('Downloaded MPN workbook could not be verified') from error
+    _check_cancel(cancelled)
+    sources = read_sources(scope, npwp, year, cancelled=cancelled)
+    try:
+        yield sources, mpn_rows
+    finally:
+        for record in sources.values():
+            record.workbook.close()
+
+
+@contextmanager
+def _hold_selected_consolidation(consolidation, scope, npwp, year, cancelled):
+    from spt_desktop.output import taxpayer_directories
+    from spt_desktop.paths import downloads_folder, held_storage_folder, snapshot_storage_folder
+
+    workspace, expected = consolidation
+    snapshot = snapshot_storage_folder(workspace, downloads_folder)
+    with held_storage_folder(workspace, snapshot, downloads_folder) as storage:
+        if taxpayer_directories(storage, npwp) != [scope.parent]:
+            raise ValueError('Consolidation folder differs from the selected storage scope')
+        with hold_consolidation_sources(workspace, scope, npwp, year,
+                                        expected=expected, cancelled=cancelled) as (_, sources, rows):
+            yield sources, rows
+
+
 def merge_sedotan(scope, template, output, *, cancelled=lambda: False,
-                  overwrite=False, expected_output_digest=None, expected_output_state=None):
+                  overwrite=False, expected_output_digest=None, expected_output_state=None,
+                  consolidation=None):
     from spt_desktop.output import _directories, _safe_path
 
     _check_cancel(cancelled)
@@ -860,19 +1157,21 @@ def merge_sedotan(scope, template, output, *, cancelled=lambda: False,
                        *(scope / name for name, _ in _FAMILIES.values())):
             directories.update(_directories(folder))
         held.include(directories)
-        try:
-            mpn_rows = read_mpn_source(mpn_path, npwp, year)
-        except _UNREADABLE as error:
-            raise InvalidMpnInput('Downloaded MPN workbook could not be verified') from error
-        _check_cancel(cancelled)
-        sources = read_sources(scope, npwp, year, cancelled=cancelled)
-        try:
+        with _merge_inputs(scope, npwp, year, mpn_path, cancelled, consolidation) as (sources, mpn_rows):
             _populate_template(template, sources, npwp, year, output, held, cancelled, mpn_rows,
-                              overwrite, expected_output_digest, consent_state=consent_state)
-        finally:
-            for record in sources.values():
-                record.workbook.close()
+                               overwrite, expected_output_digest, consent_state=consent_state)
     return MergeSedotanStatus.WITHOUT_MPN if mpn_rows is None else MergeSedotanStatus.WITH_MPN
+
+
+def _merge_cli_options(parser, args):
+    if (args.workspace is None) != (args.coverage_proof is None):
+        parser.error('--workspace and --coverage-proof must be supplied together')
+    options = {}
+    if args.workspace is not None:
+        if not _CONSENT_DIGEST.fullmatch(args.coverage_proof):
+            parser.error('--coverage-proof must be a verified fingerprint')
+        options['consolidation'] = args.workspace, args.coverage_proof
+    return options
 
 
 def main(argv=None):
@@ -884,7 +1183,10 @@ def main(argv=None):
     parser.add_argument('--overwrite', action='store_true')
     parser.add_argument('--expected-output-digest')
     parser.add_argument('--expected-output-state')
+    parser.add_argument('--workspace', type=Path)
+    parser.add_argument('--coverage-proof')
     args = parser.parse_args(argv)
+    options = _merge_cli_options(parser, args)
     expected_state = None
     if args.overwrite:
         if not _CONSENT_DIGEST.fullmatch(args.expected_output_digest or ''):
@@ -908,10 +1210,10 @@ def main(argv=None):
         result = merge_sedotan(args.scope, args.template, args.output, cancelled=cancelled.is_set,
                               overwrite=args.overwrite,
                               expected_output_digest=args.expected_output_digest,
-                              expected_output_state=expected_state)
+                              expected_output_state=expected_state, **options)
     except InvalidMpnInput:
         return MergeSedotanStatus.INVALID_MPN
-    except _UNREADABLE:
+    except (*_UNREADABLE, RecursionError):
         return MergeSedotanStatus.FAILED
     return result if args.watch_parent else 0
 

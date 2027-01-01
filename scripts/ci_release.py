@@ -274,9 +274,12 @@ def verify_payload(folder, source):
                 'python_implementation': 'CPython', 'python': source['python_version']}
     if any(type(report.get(key)) is not type(value) or report[key] != value for key, value in expected.items()):
         raise ValueError('Release frozen self-test has unsuccessful or unsafe core evidence.')
+    frontend = report.get('frontend', 'tk')
+    if frontend == 'qt-widgets' and report.get('build_info') != identity:
+        raise ValueError('Release frozen Qt report does not match its build identity.')
     from scripts.ci_sbom import validate_sbom
     validate_sbom(_json(folder / 'distribution-sbom.json'), build_info=identity,
-                  executable_digest=_hash(folder / 'SPTDownloader.exe'))
+                  executable_digest=_hash(folder / 'SPTDownloader.exe'), frontend=frontend)
 
 
 def _verify_provenance(folder, assets, source):
