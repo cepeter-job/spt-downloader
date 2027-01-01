@@ -2950,24 +2950,41 @@ def _current_style_key():
     return 'Fusion'
 
 
-def test_workspace_qss_is_scoped_to_domain_rules():
+def _generic_control_declarations(qss):
+    """Generic workspace control blocks with their declared CSS property names.
+
+    Domain selectors (role, panel, audit/resume state, result status), focus
+    rings and list item rules are excluded; those own their declarations.
+    """
+    blocks = []
+    for raw in qss.split('}'):
+        if '{' not in raw:
+            continue
+        selector, _, body = raw.partition('{')
+        selector = selector.strip()
+        if not any(token in selector
+                   for token in ('QPushButton', 'QComboBox', 'QLineEdit', 'QListWidget')):
+            continue
+        if any(marker in selector for marker in (
+                '[role=', '[panel=', '[auditState=', '[resumeState=', '[resultStatus=',
+                ':focus', '::')):
+            continue
+        properties = [declaration.split(':', 1)[0].strip()
+                      for declaration in body.split(';') if ':' in declaration]
+        blocks.append((selector, properties))
+    return blocks
+
+
+def test_workspace_qss_generic_controls_keep_only_geometry_overrides():
     qss = (Path(__file__).resolve().parents[1] / 'resources' / 'ui'
            / 'workspace.qss').read_text(encoding='utf-8')
-    # Generic control chrome moved to the qt-material base; only the geometry
-    # padding rule remains for generic workspace controls.
-    for removed in (
-            'background: #ffffff; color: #132238; border: 1px solid #8699af;',
-            'QPushButton:hover {',
-            'QPushButton:pressed {',
-            'QPushButton:disabled, QWidget#workspaceShell QComboBox:disabled {',
-            'background: #edf0f4; color: #536173; border-color: #c5ced9;',
-            'selection-background-color: #d6e5f6; selection-color: #132238;',
-    ):
-        assert removed not in qss
+    allowed = {'padding', 'border-width'}
+    generic = _generic_control_declarations(qss)
+    assert generic, 'generic workspace geometry rules are missing'
+    for selector, properties in generic:
+        assert set(properties) <= allowed, (selector, properties)
+    assert any('padding' in properties for _, properties in generic)
     for kept in (
-            'padding: 5px 9px;',
-            'border-width: 1px;',
-            'QListWidget { border-width: 0px; padding: 0px; }',
             'QPushButton[role="download"]',
             'QPushButton[role="consolidation"]',
             'QPushButton[role="generator"]',
@@ -2983,6 +3000,63 @@ def test_workspace_qss_is_scoped_to_domain_rules():
             'QListWidget::item',
     ):
         assert kept in qss
+    reintroduced = _generic_control_declarations(
+        qss + '\nQWidget#workspaceShell QPushButton { background: #ffffff; }\n')
+    assert len(reintroduced) == len(generic) + 1
+    assert [properties for _, properties in reintroduced
+            if not set(properties) <= allowed] == [['background']]
+
+
+def test_apply_theme_ignores_launch_directory_theme_file(qt, tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QStyleFactory
+    from spt_desktop.ui_style import apply_theme
+
+    (tmp_path / 'light_blue.xml').write_text(
+        '<resources><color name="primaryColor">broken', encoding='utf-8')
+    monkeypatch.chdir(tmp_path)
+    previous_style_key = _current_style_key()
+    previous_stylesheet = qt.styleSheet()
+    try:
+        apply_theme(qt)
+        assert '#0b66b4' in qt.styleSheet()
+    finally:
+        qt.setStyleSheet(previous_stylesheet)
+        qt.setStyle(QStyleFactory.create(previous_style_key))
+
+
+def test_apply_theme_icons_stay_process_owned_and_leave_shared_default(qt, tmp_path, monkeypatch):
+    from PySide6.QtCore import QDir
+    from PySide6.QtWidgets import QStyleFactory
+    import qt_material.resources.generate as generate
+    from spt_desktop import ui_style
+
+    shared = tmp_path / 'shared_resources'
+    monkeypatch.setattr(generate, 'RESOURCES_PATH', str(shared))
+    sentinel = shared / 'theme' / 'primary' / 'sentinel.svg'
+    sentinel.parent.mkdir(parents=True)
+    sentinel.write_text('sentinel', encoding='utf-8')
+    previous_style_key = _current_style_key()
+    previous_stylesheet = qt.styleSheet()
+    try:
+        ui_style.apply_theme(qt)
+        first_paths = set(QDir.searchPaths('icon'))
+        assert str(shared / 'theme') not in first_paths
+        first_dir = Path(next(path for path in first_paths
+                              if 'spt-qt-material-icons-' in path))
+        assert first_dir.is_dir() and (first_dir / 'primary').is_dir()
+        # A second launch gets its own parent and does not touch the first.
+        monkeypatch.setattr(ui_style, '_ICON_PARENT', None)
+        ui_style.apply_theme(qt)
+        second_dir = Path(next(path for path in
+                               set(QDir.searchPaths('icon')) - first_paths))
+        assert second_dir != first_dir and first_dir.is_dir()
+        assert sorted(path.name for path in sentinel.parent.iterdir()) == ['sentinel.svg']
+        assert sentinel.read_text(encoding='utf-8') == 'sentinel'
+        assert not (shared / 'theme' / 'disabled').exists()
+        assert not (shared / 'theme' / 'active').exists()
+    finally:
+        qt.setStyleSheet(previous_stylesheet)
+        qt.setStyle(QStyleFactory.create(previous_style_key))
 
 
 def test_apply_theme_installs_material_light_blue_brand_style(qt):

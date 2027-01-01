@@ -1,9 +1,14 @@
 """Developer Qt stylesheets, embedded as constants in frozen builds."""
 
+import atexit
 import importlib
 import re
+import shutil
 import sys
+import tempfile
 from pathlib import Path
+
+_ICON_PARENT: Path | None = None
 
 
 def load_workspace_styles() -> tuple[str, str]:
@@ -48,6 +53,35 @@ def _strip_fixed_heights_and_transforms(stylesheet: str) -> str:
     return stylesheet
 
 
+def _package_theme_path() -> str:
+    """Absolute path to qt-material's own light_blue theme.
+
+    qt-material's ``get_theme`` resolves a bare theme name against the current
+    working directory before the package directory, so a same-named file in
+    the launch directory would replace the bundled theme. The absolute package
+    path keeps the bundled theme authoritative in source and frozen runs.
+    """
+    module = importlib.import_module('qt_material')
+    return str(Path(module.__file__).resolve().parent / 'themes' / 'light_blue.xml')
+
+
+def _process_icon_parent() -> str:
+    """Fresh per-process directory for generated theme icons.
+
+    qt-material's default parent is ``~/.qt_material/theme``, shared across
+    applications; its generator removes and recreates that directory, so a
+    second launch or the self-test beside a running app could replace the
+    other process's icons. Each process owns this directory, keeps it for the
+    GUI lifetime (the QDir icon search path points at it) and removes it at
+    interpreter exit.
+    """
+    global _ICON_PARENT
+    if _ICON_PARENT is None:
+        _ICON_PARENT = Path(tempfile.mkdtemp(prefix='spt-qt-material-icons-'))
+        atexit.register(shutil.rmtree, _ICON_PARENT, ignore_errors=True)
+    return str(_ICON_PARENT)
+
+
 def apply_theme(application) -> None:
     """Apply the qt-material light theme with the brand blue primary.
 
@@ -59,12 +93,13 @@ def apply_theme(application) -> None:
 
     application.setStyle('Fusion')
     stylesheet = build_stylesheet(
-        theme='light_blue.xml',
+        theme=_package_theme_path(),
         extra={
             'primaryColor': '#0b66b4',
             'font_family': f'"{application.font().family()}"',
             'density_scale': '0',
         },
+        parent=_process_icon_parent(),
     )
     application.setStyleSheet(
         _strip_universal_font_size(_strip_fixed_heights_and_transforms(stylesheet)))

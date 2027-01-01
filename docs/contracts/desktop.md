@@ -252,7 +252,10 @@ case-year without starting a worker. The frozen report's `checks` gate includes
 
 The app-wide base style is qt-material `light_blue.xml` with brand primary
 `#0b66b4`, applied by `spt_desktop.ui_style.apply_theme` in the launcher and the
-GUI self-test. The theme install keeps the system font family, strips qt-material's
+GUI self-test. The theme loads from qt-material's absolute package path (a
+same-named file in the launch directory is ignored; the self-test proves it), and
+generated theme icons live in a private per-process temporary directory removed at
+exit, never the shared `~/.qt_material` location. The theme install keeps the system font family, strips qt-material's
 universal pixel font size, fixed control heights and text transforms: the Qt view
 owns widget placement, reflow thresholds, control metrics, and font adjustments
 relative to the system font, and `resources/ui/id-ID.xml` owns rendered copy.

@@ -1,6 +1,7 @@
 """Offline evidence from the actual Qt workspace used by the launcher."""
 
 import json
+import os
 import platform
 import struct
 import sys
@@ -111,17 +112,26 @@ def _check_audit_editor(window):
 
 def self_test(report):
     application = QApplication.instance() or QApplication([])
-    apply_theme(application)
     with TemporaryDirectory(prefix='spt-qt-selftest-') as workspace:
-        window = QtWorkspaceApp(Path(workspace), automatic_updates=False)
+        # A malformed same-name theme file in the launch directory must not
+        # replace the bundled theme.
+        (Path(workspace) / 'light_blue.xml').write_text(
+            '<resources><color name="primaryColor">broken', encoding='utf-8')
+        previous_directory = os.getcwd()
+        os.chdir(workspace)
         try:
-            checks = _check_layout(application, window)
-            for name, passed in checks.items():
-                require(passed, name)
-            _check_selection(window)
-            _check_audit_editor(window)
+            apply_theme(application)
+            window = QtWorkspaceApp(Path(workspace), automatic_updates=False)
+            try:
+                checks = _check_layout(application, window)
+                for name, passed in checks.items():
+                    require(passed, name)
+                _check_selection(window)
+                _check_audit_editor(window)
+            finally:
+                window.close()
         finally:
-            window.close()
+            os.chdir(previous_directory)
         diagnostic_report = diagnostics.self_test(Path(workspace) / 'diagnostic-test')
     frozen = bool(getattr(sys, 'frozen', False))
     root = resource_root()
