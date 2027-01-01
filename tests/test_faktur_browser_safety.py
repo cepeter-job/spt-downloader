@@ -22,6 +22,26 @@ TAXPAYER_CELLS = f'<td>{NPWP}</td>' + '<td>synthetic</td>' * 5
 EMPTY_ROW = f'<tr>{TAXPAYER_CELLS}<td>tidak ada data</td></tr>'
 
 
+@pytest.mark.parametrize('disposition', [
+    'ATTACHMENT \t; filename = "{name}" \t;',
+    'attachment; filename= {name} \t;',
+])
+def test_attachment_name_accepts_reviewed_quoting_and_spacing(disposition):
+    name = attachment_name('summary', '1')
+    faktur._bind_filename(disposition.format(name=name), 'download_oracle1.php', NPWP, 2025, '01', '1')
+
+
+@pytest.mark.parametrize('disposition', [
+    'attachment; filename="{name}',
+    'attachment; filename={name}; extra=unexpected',
+    'attachment; filename="{name}\n"',
+])
+def test_attachment_name_rejects_unreviewed_header_forms(disposition):
+    name = attachment_name('summary', '1')
+    with pytest.raises(FakturIncomplete, match='did not identify'):
+        faktur._bind_filename(disposition.format(name=name), 'download_oracle1.php', NPWP, 2025, '01', '1')
+
+
 def test_browser_interruption_records_only_the_fixed_stage_and_pending_scopes(tmp_path, monkeypatch):
     calls = []
 

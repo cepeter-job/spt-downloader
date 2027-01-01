@@ -38,8 +38,8 @@ _DOWNLOAD_LIMIT = 256 << 20
 _CHUNK = 1 << 20
 _POLL_MS = 100
 _TOKEN = re.compile(r'[A-Za-z0-9+/=_-]{1,512}', re.ASCII)
-_DISPOSITION = re.compile(r'\s*attachment\s*;\s*filename\s*=\s*("?)([^";\r\n]+)\1\s*;?\s*',
-                          re.ASCII | re.IGNORECASE)
+_DISPOSITION = re.compile(r'\s*attachment\s*;\s*filename\s*=\s*+("?)([^";\r\n]++)\1\s*+;?\s*',
+                           re.ASCII | re.IGNORECASE)
 _FILENAME = re.compile(r'(objekfaktur|objekfakturdetil)_([0-9]{16})_tahun_([0-9]{6})_(penjual|pembeli)_semua\.csv',
                        re.ASCII)
 _ROLE_FILENAMES = {'1': 'penjual', '2': 'pembeli'}
