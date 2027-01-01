@@ -93,6 +93,10 @@ class MyCasesError(ValueError):
     """The case list could not be verified."""
 
 
+class _ContinuationError(MyCasesError):
+    """The optional short-page continuation read could not be verified."""
+
+
 def _request_body(first, filters):
     return {
         'First': first, 'Rows': MY_CASE_PAGE_SIZE, 'SortField': '', 'SortOrder': 1,
@@ -350,6 +354,27 @@ def _project_admitted_page(admitted, selection):
     return page_rows
 
 
+def _probe_short_page(page_total, data, first, probe_page):
+    """Resolve a short page below the reported total with one continuation read.
+
+    Returns ``(stop, reconciled, probed)``. ``reconciled`` is true only when the
+    same-filter continuation is a valid empty page with the same total.
+    """
+    if probe_page is None or not data:
+        return 'total_mismatch', False, False
+    next_first = first + len(data)
+    try:
+        probe_total, probe_data = probe_page(next_first)
+    except _ContinuationError:
+        return 'total_mismatch', False, True
+    if probe_total != page_total:
+        return 'total_changed', False, True
+    if not _valid_case_list_page(probe_total, probe_data, next_first) or probe_data:
+        return 'total_mismatch', False, True
+    # The portal total can include rows excluded by the exact filters.
+    return None, True, True
+
+
 def collect_my_cases(read_page, check_cancel, enrich_page=None, *, selection=None,
                      probe_page=None):
     rows = []
@@ -390,27 +415,9 @@ def collect_my_cases(read_page, check_cancel, enrich_page=None, *, selection=Non
             stop = None
             break
         if len(data) < MY_CASE_PAGE_SIZE:
-            if probe_page is not None and data:
-                next_first = first + len(data)
-                pages += 1
-                try:
-                    probe_total, probe_data = probe_page(next_first)
-                except MyCasesError:
-                    stop = 'total_mismatch'
-                    break
-                if probe_total != total:
-                    stop = 'total_changed'
-                    break
-                if (not _valid_case_list_page(probe_total, probe_data, next_first)
-                        or probe_data):
-                    stop = 'total_mismatch'
-                    break
-                # The portal total can include rows excluded by the exact
-                # filters; an empty same-filter continuation proves the end.
-                total_reconciled = True
-                stop = None
-                break
-            stop = 'total_mismatch'
+            stop, total_reconciled, probed = _probe_short_page(
+                total, data, first, probe_page)
+            pages += probed
             break
     partial = (len(seen_ids) != total and not total_reconciled) or not years_complete
     if partial:
@@ -670,14 +677,23 @@ class _CaseGrid:
         self.continuation = True
         self.dispatch_id = uuid4().hex
         try:
-            response = _bounded_response(self.document, _filtered_body(first), self.correlation,
-                                         self.check_document, dispatch_id=self.dispatch_id,
-                                         document_key=self.key)
+            try:
+                response = _bounded_response(
+                    self.document, _filtered_body(first), self.correlation,
+                    self.check_document, dispatch_id=self.dispatch_id, document_key=self.key)
+            except MyCasesError:
+                self.check_document()
+                raise _ContinuationError('Case list continuation failed') from None
             self.check()
-            result = _response_page(response)
+            try:
+                result = _response_page(response)
+            except json.JSONDecodeError:
+                raise _ContinuationError('Invalid case list continuation') from None
+            except MyCasesError:
+                raise _ContinuationError('Invalid case list continuation') from None
             self.check_document()
             if not self.forwarded:
-                raise MyCasesError('Case list response is not bound to the owned request')
+                raise _ContinuationError('Case list response is not bound to the owned request')
             self.check()
             return result
         except PlaywrightError:
