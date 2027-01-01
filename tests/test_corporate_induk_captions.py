@@ -593,14 +593,21 @@ def test_v10_legacy_layout_refuses_nonliteral_mapped_caption(
         merged.close()
 
 
-def test_sparse_legacy_blank_caption_still_binds(tmp_path):
+@pytest.mark.parametrize(('caption', 'matches'), [
+    (None, True),
+    ('12. PPh Terutang', True),
+    (' 12.a. PPh Terutang\u00a0* ', True),
+    ('PPh Terutang**', False),
+    ('PPh * Terutang', False),
+])
+def test_legacy_kkp_binds_only_supported_tax_captions(tmp_path, caption, matches):
     from test_sedotan_kkp import _write_badan
     from spt_desktop.sedotan_kkp_projection import source_layout_matches
 
     _write_badan(tmp_path)
     source = load_workbook(tmp_path / 'SPT_Badan_Januari - Desember 2025_Normal.xlsx')
     try:
-        assert source['Induk']['A19'].value is None
-        assert source_layout_matches(source, 'PPh Badan', '0000000000000001')
+        source['Induk']['A19'] = caption
+        assert source_layout_matches(source, 'PPh Badan', '0000000000000001') is matches
     finally:
         source.close()
