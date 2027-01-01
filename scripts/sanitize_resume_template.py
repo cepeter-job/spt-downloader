@@ -3,6 +3,7 @@
 This standalone package operation uses no product code or workbook engine.
 Only the closed static-caption map survives; dynamic cells retain styles only.
 """
+from contextlib import suppress
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 import argparse
@@ -55,13 +56,17 @@ def _publish_zip(output, destination):
             with zipfile.ZipFile(stream, 'w', zipfile.ZIP_DEFLATED) as archive:
                 for name, raw in output.items():
                     archive.writestr(name, raw)
+        with zipfile.ZipFile(staged) as archive:
+            if archive.testzip() is not None:
+                raise ValueError('Invalid sanitized template package')
         digest = hashlib.sha256(staged.read_bytes()).hexdigest()
         staged.replace(destination)
-        staged = None
-        return digest
-    finally:
+    except BaseException:
         if staged is not None:
-            staged.unlink(missing_ok=True)
+            with suppress(OSError):
+                staged.unlink(missing_ok=True)
+        raise
+    return digest
 
 
 def sanitize(source, destination):

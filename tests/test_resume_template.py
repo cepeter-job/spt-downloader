@@ -1,5 +1,6 @@
 """The operator layout is exercised using invented scope and zero source rows."""
 
+from pathlib import Path
 import zipfile
 
 from openpyxl import load_workbook
@@ -53,6 +54,25 @@ def test_sanitizer_write_failure_preserves_existing_destination(tmp_path, monkey
 
     monkeypatch.setattr(zipfile.ZipFile, 'writestr', fail_after_write)
     with pytest.raises(OSError, match='synthetic ZIP write failure'):
+        sanitize(source, destination)
+
+    assert destination.read_bytes() == b'previous workbook bytes'
+    assert set(tmp_path.iterdir()) == {source, destination}
+
+
+def test_sanitizer_replace_failure_preserves_existing_destination(tmp_path, monkeypatch):
+    from scripts.sanitize_resume_template import sanitize
+
+    source = tmp_path / 'source.xlsx'
+    destination = tmp_path / 'destination.xlsx'
+    _write_sanitizer_source(source)
+    destination.write_bytes(b'previous workbook bytes')
+
+    def refuse_replace(_staged, _destination):
+        raise PermissionError('synthetic destination lock')
+
+    monkeypatch.setattr(Path, 'replace', refuse_replace)
+    with pytest.raises(PermissionError, match='synthetic destination lock'):
         sanitize(source, destination)
 
     assert destination.read_bytes() == b'previous workbook bytes'
