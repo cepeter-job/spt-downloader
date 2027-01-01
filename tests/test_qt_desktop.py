@@ -2690,12 +2690,13 @@ def test_qt_audit_detail_and_borrow_rows_round_trip_in_local_files(loaded_qt_aud
     assert form.fields['purpose'].text() == ''
     assert form.error.text() == ''
     form.fields['purpose'].setText('Synthetic purpose')
-    form.fields['procedure'].setText('Original procedure')
+    assert form.fields['procedure'].minimumHeight() >= 120
+    form.fields['procedure'].setPlainText('Original procedure')
     form.apply.click()
     dialog._tables['detail'].selectRow(0)
     dialog.buttons['edit_detail'].click()
     form = dialog.form_dialog
-    form.fields['procedure'].setText('Revised procedure')
+    form.fields['procedure'].setPlainText('Revised procedure')
     form.apply.click()
     detail = AuditDetail('Synthetic purpose', '', 'Revised procedure')
     assert dialog._snapshot().detail_rows == (detail,)

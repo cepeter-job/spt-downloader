@@ -439,12 +439,13 @@ class _AuditRowEditors:
         dialog = AuditFormDialog(self, 'audit_program.detail.title', 'audit_program.detail.save')
         purpose = dialog.add('purpose', 'audit_program.detail.purpose', item.purpose)
         techniques = dialog.add_techniques('audit_program.detail.technique', self._catalog, item.technique)
-        procedure = dialog.add('procedure', 'audit_program.detail.procedure', item.procedure)
+        procedure = dialog.add('procedure', 'audit_program.detail.procedure', item.procedure,
+                               multiline=True)
         picked = tuple(index for index in range(techniques.count()) if techniques.item(index).isSelected())
 
         def reset():
             purpose.setText(item.purpose)
-            procedure.setText(item.procedure)
+            procedure.setPlainText(item.procedure)
             techniques.clearSelection()
             for row in picked:
                 techniques.item(row).setSelected(True)

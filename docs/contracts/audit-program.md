@@ -495,7 +495,9 @@ draft field stays only for local draft/template compatibility and is never
 overlaid. The former **Catatan Lampiran** text input is not displayed either;
 the legacy `attachments` draft field stays only for local draft/template
 compatibility and is never overlaid. The row dialog presents **Tujuan Kegiatan**, **Teknik Pemeriksaan**, and
-**Prosedur Audit** with **Simpan** and **Atur Ulang**; a row requires a
+**Prosedur Audit** with **Simpan** and **Atur Ulang**; **Prosedur Audit** uses
+a multi-line text box with a 120 px minimum height, matching the position
+procedure input; a row requires a
 non-empty activity purpose, technique choices use the multi-select catalog list
 (stored as semicolon-separated draft text and mapped back to stable codes in the
 payload), and the procedure is optional. Live Detail Tujuan rows decode into
