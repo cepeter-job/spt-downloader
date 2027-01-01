@@ -254,6 +254,52 @@ def test_complete_case_list_records_no_partial_diagnostic(monkeypatch):
     assert records == []
 
 
+def test_full_page_exactly_matching_the_total_records_no_partial_diagnostic(monkeypatch):
+    cases, records = _partial_records(monkeypatch)
+
+    result = cases.collect_my_cases(
+        lambda _: (10, [_source_row(f"TEST-{i:03d}") for i in range(10)]), lambda: None)
+
+    assert result["partial"] is False
+    assert len(result["rows"]) == 10
+    assert records == []
+
+
+def test_exhausted_page_limit_records_page_limit_reason(monkeypatch):
+    cases, records = _partial_records(monkeypatch)
+    monkeypatch.setattr(cases, "MY_CASE_PAGE_LIMIT", 2)
+
+    def read_page(first):
+        return 25, [_source_row(f"TEST-{i:03d}") for i in range(first, first + 10)]
+
+    result = cases.collect_my_cases(read_page, lambda: None)
+
+    assert result["partial"] is True
+    assert len(result["rows"]) == 20
+    assert records == [("my_cases.list_partial", {
+        "level": "WARNING", "operation": "my_cases", "my_cases_selection": "list",
+        "my_cases_partial_reason": "page_limit", "my_cases_total": 25,
+        "my_cases_admitted": 20, "my_cases_rows": 20, "my_cases_pages": 2,
+        "my_cases_years_incomplete": False})]
+
+
+def test_changed_total_records_total_changed_reason(monkeypatch):
+    cases, records = _partial_records(monkeypatch)
+    pages = {
+        0: (25, [_source_row(f"TEST-{i:03d}") for i in range(10)]),
+        10: (26, [_source_row(f"TEST-{i:03d}") for i in range(10, 20)]),
+    }
+
+    result = cases.collect_my_cases(lambda first: pages[first], lambda: None)
+
+    assert result["partial"] is True
+    assert records == [("my_cases.list_partial", {
+        "level": "WARNING", "operation": "my_cases", "my_cases_selection": "list",
+        "my_cases_partial_reason": "total_changed", "my_cases_total": 25,
+        "my_cases_admitted": 10, "my_cases_rows": 10, "my_cases_pages": 2,
+        "my_cases_years_incomplete": False})]
+
+
 def test_processing_period_code_projects_year_and_skips_absent_forms():
     cases = importlib.import_module("spt_desktop.my_cases")
 

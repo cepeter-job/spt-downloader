@@ -356,9 +356,9 @@ def collect_my_cases(read_page, check_cancel, enrich_page=None, *, selection=Non
     seen_ids = set()
     total = None
     years_complete = True
-    reason = None
     pages = 0
     admitted_count = 0
+    stop = 'page_limit'
     for first in range(0, MY_CASE_PAGE_LIMIT * MY_CASE_PAGE_SIZE, MY_CASE_PAGE_SIZE):
         check_cancel()
         page_total, data = read_page(first)
@@ -367,14 +367,14 @@ def collect_my_cases(read_page, check_cancel, enrich_page=None, *, selection=Non
             raise MyCasesError('Invalid case list page')
         pages += 1
         if total is not None and total != page_total:
-            reason = 'total_changed'
+            stop = 'total_changed'
             break
         total = page_total
         admitted, page_numbers, page_ids, duplicate = _admit_case_page(
             data, seen_numbers, seen_ids)
         admitted_count += len(page_ids)
         if duplicate:
-            reason = 'duplicate_row'
+            stop = 'duplicate_row'
             break
         eligible = _eligible_cases(admitted, selection)
         if enrich_page is not None and eligible:
@@ -385,24 +385,37 @@ def collect_my_cases(read_page, check_cancel, enrich_page=None, *, selection=Non
         seen_numbers.update(page_numbers)
         seen_ids.update(page_ids)
         if len(seen_ids) == total:
+            stop = None
             break
         if len(data) < MY_CASE_PAGE_SIZE:
-            reason = 'total_mismatch'
+            stop = 'total_mismatch'
             break
-    else:
-        reason = 'page_limit'
     partial = len(seen_ids) != total or not years_complete
     if partial:
-        # Counts and one fixed stop reason only; never NPWP, names or case numbers.
-        diagnostics.record('my_cases.list_partial', level='WARNING', operation='my_cases',
-                           my_cases_selection='list' if selection is None else selection,
-                           my_cases_partial_reason=reason or 'years_incomplete',
-                           my_cases_total=total if type(total) is int else 0,
-                           my_cases_admitted=admitted_count,
-                           my_cases_rows=len(rows),
-                           my_cases_pages=pages,
-                           my_cases_years_incomplete=not years_complete)
+        diagnostics.record('my_cases.list_partial', level='WARNING',
+                           **_partial_diagnostic_fields(
+                               selection, stop, total, admitted_count, len(rows), pages,
+                               years_complete))
     return {'partial': partial, 'rows': rows}
+
+
+def _partial_diagnostic_fields(selection, stop, total, admitted, row_count, pages,
+                               years_complete):
+    """Build the bounded payload for one partial case list.
+
+    Counts and one fixed stop reason only; never NPWP, taxpayer names, case
+    numbers or row values.
+    """
+    return {
+        'operation': 'my_cases',
+        'my_cases_selection': 'list' if selection is None else selection,
+        'my_cases_partial_reason': stop or 'years_incomplete',
+        'my_cases_total': total if type(total) is int else 0,
+        'my_cases_admitted': admitted,
+        'my_cases_rows': row_count,
+        'my_cases_pages': pages,
+        'my_cases_years_incomplete': not years_complete,
+    }
 
 
 def _reject_json_constant(_):
