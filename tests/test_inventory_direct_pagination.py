@@ -1010,6 +1010,47 @@ def test_calibration_only_for_admitted_same_navigation_post():
     assert observer3.dgt_code_check == 'mismatch'
 
 
+def test_response_during_checksum_header_read_keeps_admitted_request_custody():
+    """A reentrant response must find its request already in pending custody."""
+    from types import SimpleNamespace
+
+    from coretax_browser import ORIGIN, ListObserver
+    from coretax_contract_literals import TAXPAYER_AGGREGATE_FIELD
+    from coretax_portal_request import dgt_code
+
+    source = ORIGIN + '/returnsheets/id-ID/ereturnsheets/0000000000000001'
+    endpoint = ORIGIN + '/returnsheet/api/returnsheetssubmitted'
+    page = SimpleNamespace(url=source, main_frame=object(), on=lambda *args: None)
+    document = SimpleNamespace(evaluate=lambda expression: True)
+    page.evaluate_handle = lambda script: document
+    observer = ListObserver(page)
+    observer.begin_navigation(source)
+    observer._bind_navigation_document(observer._navigation_attempt)
+
+    posted = json.dumps({TAXPAYER_AGGREGATE_FIELD: '0000000000000001',
+                         'First': 0, 'Rows': 10, 'Filters': []})
+    payload = {'IsSuccessful': True, 'Payload': {
+        'Data': [{'RecordId': 'fixture-record'}], 'TotalRecords': 1}}
+    response = SimpleNamespace(
+        url=endpoint, headers={'content-type': 'application/json'}, status=200,
+        json=lambda: payload)
+    request = SimpleNamespace(
+        resource_type='xhr', frame=page.main_frame, url=endpoint, method='POST',
+        post_data=posted, post_data_json=lambda: json.loads(posted))
+    response.request = request
+
+    def header_value(name):
+        # Playwright pumps events while the actual-header RPC waits.
+        observer.on_response(response)
+        return dgt_code(posted) if name == 'x-dgt-code' else None
+
+    request.header_value = header_value
+    observer.on_request(request)
+    assert observer.dgt_code_check == 'verified'
+    assert observer.sequence == 1 and observer.latest['total'] == 1
+    assert not observer.pending
+
+
 def test_direct_failure_reason_classifies_403_as_authorization_rejected():
     from coretax_browser import _direct_failure_reason
 
