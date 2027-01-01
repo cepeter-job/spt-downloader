@@ -8,6 +8,7 @@ from PySide6.QtWidgets import QApplication, QMessageBox
 
 from spt_desktop import diagnostics
 from spt_desktop.build_info import has_upstream_update_channel
+from spt_desktop.desktop_preferences import load_preferences
 from spt_desktop.paths import workspace_root
 from spt_desktop.qt_app import QtWorkspaceApp
 from spt_desktop.runtime import WORKER_FILES
@@ -15,6 +16,7 @@ from spt_desktop.runtime_ownership import (
     CacheDirectoryOwnerError, CacheSharingError, normalize_cache_ownership, normalize_process_owner,
 )
 from spt_desktop.ui_copy import copy_text
+from spt_desktop.ui_style import apply_theme
 from spt_desktop.windows import InstanceLock
 
 
@@ -35,7 +37,10 @@ def _run_gui(application, workspace):
         return _startup_error('bootstrap.dialog.body.runtime.ownership')
     diagnostics.record('runtime.cache_ownership', ownership_repaired_count=repaired)
     automatic_updates = not getattr(sys, 'frozen', False) or has_upstream_update_channel()
-    window = QtWorkspaceApp(workspace, automatic_updates=automatic_updates, startup_pruning=True)
+    preferences = load_preferences(workspace)
+    apply_theme(application, preferences['theme'])
+    window = QtWorkspaceApp(workspace, automatic_updates=automatic_updates, startup_pruning=True,
+                            preferences=preferences)
     window.show_fitted()
     try:
         return application.exec()

@@ -44,6 +44,7 @@ repository/
     faktur_checkpoint.py            Feature and role naming for desktop code
     runtime.py, diagnostics.py       Worker resource allowlist and diagnostic mirror
   resources/ui/id-ID.xml             Desktop presentation copy compiled into the EXE
+  resources/ui/themes/              Developer QSS themes compiled into the EXE
   tests/
     test_corporate_l7_projection.py  Discoverable domain behavior test
     support/
@@ -218,6 +219,38 @@ uv pip sync --python .venv/Scripts/python.exe --require-hashes --only-binary :al
 Managed Python avoids dependence on the old Windows Python installer. `--no-bin` and `--no-registry` prevent this installation step from registering interpreters/global executables. `uv pip sync` makes the environment packages match the lock, including transitive dependencies and hashes. Do not add `--trusted-host` or disable TLS verification when downloads fail.
 
 `setup.cmd` is the user CLI setup path and installs runtime dependencies. That script checks the exact `uv` version and then rebuilds the checkout-specific `.venv`; do not store work or data inside `.venv`. For development use `locks/test.txt`, plus `locks/desktop-qt-windows.txt` on Windows. For Windows packaging, use `locks/build.txt` with the Qt lock. Lock changes are described in the [Python policy](python-314.md#memperbarui-dependensi-dan-lock).
+
+`locks/desktop-qt-windows.txt` is hand-maintained: it is not one of the `scripts/update_locks` inputs, so pin or update its entries (currently `pyside6-essentials`, `shiboken6`, `qt-material`, `jinja2`, `markupsafe`) with sha256 hashes by hand, exactly like `uv pip compile --generate-hashes` would. It is the GUI stack only — the worker never installs it, and the qt-material pins exist for the desktop theme applied by `spt_desktop.ui_style.apply_theme`.
+
+### Add a desktop theme
+
+Add one UTF-8 Qt stylesheet to [`resources/ui/themes/`](../resources/ui/themes/).
+For example, `forest-green.qss` appears as **Forest Green** in **Pengaturan →
+Tema**. Use lowercase letters, digits, and hyphens in the filename. Keep the
+filename stable because the app saves it without the `.qss` extension.
+
+```css
+/* base: dark */
+QWidget#workspaceShell[workspaceTheme="dark"] {
+    background-color: #213a2b;
+}
+QDialog {
+    background-color: #244a3a;
+}
+```
+
+The optional first comment, `/* base: light */` or `/* base: dark */`, selects
+which bundled theme supplies colors, icons, and rules your file doesn't
+override. If omitted, the theme uses `light`. The rest is standard
+[Qt Style Sheets](https://doc.qt.io/qt-6/stylesheet.html). To override an
+existing workspace rule, match its selector from
+[`workspace.qss`](../resources/ui/workspace.qss). Keep card sizing, compact
+spacing, and status meanings intact.
+
+Restart a developer source run to preview the file, or rebuild the Windows EXE
+to ship it. Both paths use the same discovery rules. The EXE embeds theme names
+and styles during packaging; extra files beside an installed EXE have no effect.
+No picker registration or dependency change is needed.
 
 Automated desktop checks use synthetic fixtures. See the
 [source/frozen self-test](#membuat-executable-windows) for packaging.
