@@ -763,7 +763,9 @@ data becomes the new stale-write baseline and local progress is merged onto it:
 locally edited or added positions are preserved, locally deleted positions stay
 deleted, untouched positions take all fresh live rows including duplicate keys
 retained for operator repair, edited or deleted local position groups with
-changed fresh cardinality retain all fresh rows for explicit repair, new live
+changed fresh cardinality retain all fresh rows for explicit repair, while a
+local deletion stays deleted when the live group keeps the same cardinality even
+if its captions or procedures changed, new live
 rows are appended, independent
 borrow-document and Detail Tujuan local/live changes merge while conflicting
 edits are refused without adopting the fresh live digest, and locked header
@@ -887,12 +889,15 @@ generation-bound markers are persisted beside the draft and in a workspace-root
 fallback, recording a `pending` or confirmed `obsolete` state for the saved
 file generation. Uncertain outcomes (`PARTIAL`, `ERROR`, confirmed or late
 cancellation, and interrupted posting) retain the pending draft and its markers
-for explicit reconciliation without automatic replay or retry. A new save
-refuses to overwrite a matching pending copy and keeps its bytes until
-reconciled. Markers are validated in full; empty, unknown or malformed markers
-fail closed with the fixed recovery error and preserve bytes without automatic
-deletion or replay. Only known no-write outcomes clear the pending marker while
-keeping the recovery file. A confirmed complete post requires the obsolete
+for explicit reconciliation without automatic replay or retry. A valid pending
+marker blocks load, save and a new posting regardless of the file's current
+mtime generation, preserving its bytes and markers until reconciled; posting
+also refuses malformed markers and preserves existing valid obsolete markers.
+Markers are validated in full; empty, unknown or malformed markers fail closed
+with the fixed recovery error and preserve bytes without automatic deletion or
+replay. Only known no-write outcomes clear the pending marker (and only that
+pending marker) while keeping the recovery file and any obsolete marker. A
+confirmed complete post requires the obsolete
 marker state before stale drafts can be discarded; a later acknowledged save
 may replace an obsolete marker bound to an older generation, while an unbound
 marker refuses a new save before replacing bytes. **Simpan Template** still asks

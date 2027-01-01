@@ -3242,6 +3242,55 @@ def test_qt_audit_partial_post_retains_pending_draft_without_replay(loaded_qt_au
     assert path.read_bytes() == original_bytes
     assert all(marker.exists() for marker in markers)
 
+    reopened.buttons['post'].click()
+    assert reopened.status.text() == copy_text('audit_program.error.post_start')
+    assert len([options for _case, options in controller.starts if options.get('save')]) == 1
+    assert reopened.prompt is None
+    assert path.read_bytes() == original_bytes
+    assert all(marker.exists() for marker in markers)
+
+    reopened.reject()
+    window._show_audit_program()
+    second = window._tool_dialog
+    assert second is not None
+    assert second.status.text() == copy_text('audit_program.error.recovery')
+    assert second._recovery_progress is None
+    assert not second._snapshot().positions
+    assert path.read_bytes() == original_bytes
+    assert all(marker.exists() for marker in markers)
+
+
+def test_qt_audit_failed_post_start_clears_own_pending_marker(
+        loaded_qt_audit, monkeypatch):
+    from dataclasses import replace
+
+    from PySide6.QtWidgets import QMessageBox
+
+    from spt_desktop.audit_program import (
+        _local_obsolete_markers, load_local_draft,
+    )
+    from spt_desktop.ui_copy import copy_text
+
+    dialog, controller = loaded_qt_audit
+    baseline = dialog._snapshot()
+    progress = replace(
+        baseline,
+        positions=(replace(baseline.positions[0], procedure='Failed start draft'),))
+    dialog._draft = progress
+    dialog._show_rows()
+    dialog.buttons['save'].click()
+    dialog.prompt.button(QMessageBox.StandardButton.Ok).click()
+    path = dialog.local_draft_path
+    markers = _local_obsolete_markers(path)
+    monkeypatch.setattr(dialog, '_start', lambda *args, **kwargs: False)
+    dialog.buttons['post'].click()
+    assert dialog.status.text() == copy_text('audit_program.error.post_start')
+    assert not any(marker.exists() for marker in markers)
+    saved, _saved_baseline = load_local_draft(
+        path, npwp=dialog.scope.npwp, year=dialog.scope.year,
+        case_number=dialog.scope.case_number, catalog=controller.catalog)
+    assert saved.positions[0].procedure == 'Failed start draft'
+
 
 def test_qt_audit_declined_post_with_locked_marker_retains_draft(
         loaded_qt_audit, monkeypatch):

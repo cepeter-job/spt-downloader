@@ -1149,7 +1149,7 @@ def test_malformed_marker_preserves_bytes_and_refuses_replay_or_save(
 
     from spt_desktop.audit_program import (
         AuditDraftError, _local_obsolete_markers, load_local_draft,
-        local_draft_path, save_local_draft,
+        local_draft_path, mark_local_draft_posting, save_local_draft,
     )
 
     scope = {'npwp': '0000000000000000', 'year': '2025', 'case_number': 'SYN-A'}
@@ -1167,6 +1167,9 @@ def test_malformed_marker_preserves_bytes_and_refuses_replay_or_save(
         positions=(replace(original.positions[0], procedure='Refused save'),))
     with pytest.raises(AuditDraftError, match='recovery'):
         save_local_draft(path, updated, **scope)
+    assert path.read_bytes() == previous_bytes
+    assert marker.exists()
+    assert not mark_local_draft_posting(path)
     assert path.read_bytes() == previous_bytes
     assert marker.exists()
 
@@ -1195,6 +1198,37 @@ def test_save_refuses_pending_marker_and_retains_original_bytes(tmp_path):
     assert all(marker.exists() for marker in markers)
     with pytest.raises(AuditDraftError, match='recovery'):
         load_local_draft(path, **scope)
+
+
+def test_pending_marker_blocks_load_save_and_posting_after_mtime_change(tmp_path):
+    import os
+    from dataclasses import replace
+
+    from spt_desktop.audit_program import (
+        AuditDraftError, _local_obsolete_markers, load_local_draft,
+        local_draft_path, mark_local_draft_posting, save_local_draft,
+    )
+
+    scope = {'npwp': '0000000000000000', 'year': '2025', 'case_number': 'SYN-A'}
+    path = local_draft_path(tmp_path, **scope)
+    original = draft()
+    save_local_draft(path, original, **scope)
+    assert mark_local_draft_posting(path)
+    markers = _local_obsolete_markers(path)
+    previous_bytes = path.read_bytes()
+    stat = path.stat()
+    os.utime(path, (stat.st_atime + 10, stat.st_mtime + 10))
+    assert path.read_bytes() == previous_bytes
+    with pytest.raises(AuditDraftError, match='recovery'):
+        load_local_draft(path, **scope)
+    updated = replace(
+        original,
+        positions=(replace(original.positions[0], procedure='Mtime change save'),))
+    with pytest.raises(AuditDraftError, match='recovery'):
+        save_local_draft(path, updated, **scope)
+    assert not mark_local_draft_posting(path)
+    assert path.read_bytes() == previous_bytes
+    assert all(marker.exists() for marker in markers)
 
 
 def test_bound_obsolete_marker_does_not_delete_newer_save(tmp_path, monkeypatch):

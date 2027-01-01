@@ -697,7 +697,8 @@ def merge_live_reload(current, baseline, live, catalog=None) -> AuditDraft:
     for key in live_order:
         if key in current_positions:
             continue
-        if key in base_positions and live_positions[key] == base_positions[key]:
+        if (key in base_positions
+                and len(live_positions[key]) == len(base_positions[key])):
             continue
         else:
             positions.extend(live_positions[key])
@@ -1280,7 +1281,7 @@ def save_local_draft(path: Path, draft: AuditDraft, *, npwp, year, case_number,
     }
     path = Path(path)
     markers = _local_obsolete_markers(path)
-    _validate_save_markers(path, markers)
+    _validate_save_markers(markers)
     path.parent.mkdir(parents=True, exist_ok=True)
     _write_record(path, document, limit=_LOCAL_DRAFT_MAX_BYTES)
     for marker in markers:
@@ -1291,7 +1292,7 @@ def save_local_draft(path: Path, draft: AuditDraft, *, npwp, year, case_number,
                 _log_local_draft_cleanup_failed()
 
 
-def _validate_save_markers(path: Path, markers) -> None:
+def _validate_save_markers(markers) -> None:
     for marker in markers:
         if not marker.exists():
             continue
@@ -1304,7 +1305,7 @@ def _validate_save_markers(path: Path, markers) -> None:
             _log_local_draft_cleanup_failed()
             raise AuditDraftError('recovery')
         state, generation = parsed
-        if state == 'pending' and _generation_matches_file(generation, path):
+        if state == 'pending':
             _log_local_draft_cleanup_failed()
             raise AuditDraftError('recovery')
         if generation.startswith('sha256:'):
@@ -1379,11 +1380,22 @@ def _mark_local_draft_obsolete(path: Path, markers) -> bool:
 def mark_local_draft_posting(path: Path) -> bool:
     """Persist one generation-bound invalidation marker before a posting dispatch."""
     path = Path(path)
+    markers = _local_obsolete_markers(path)
+    existing = [marker for marker in markers if marker.exists()]
+    if existing:
+        for marker in existing:
+            marker_value = _local_marker_token(marker)
+            if marker_value is _LOCAL_MARKER_ERROR:
+                return False
+            parsed = _marker_state_generation(marker_value)
+            if parsed is None or parsed[0] == 'pending':
+                return False
+        return True
     if not path.exists():
         return True
     marker_value = 'pending:' + _local_generation_value(path)
     written = False
-    for marker in _local_obsolete_markers(path):
+    for marker in markers:
         if _write_local_marker(marker, marker_value):
             written = True
         else:
@@ -1396,6 +1408,18 @@ def mark_local_draft_posting(path: Path) -> bool:
 def clear_local_draft_markers(path: Path) -> None:
     for marker in _local_obsolete_markers(path):
         if marker.exists():
+            _unlink_local_marker(marker)
+
+
+def clear_local_draft_pending_markers(path: Path) -> None:
+    for marker in _local_obsolete_markers(path):
+        if not marker.exists():
+            continue
+        marker_value = _local_marker_token(marker)
+        if marker_value is _LOCAL_MARKER_ERROR:
+            continue
+        parsed = _marker_state_generation(marker_value)
+        if parsed is not None and parsed[0] == 'pending':
             _unlink_local_marker(marker)
 
 

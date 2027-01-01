@@ -12,7 +12,7 @@ from PySide6.QtWidgets import (
 from .audit_program import (
     AuditDetail, AuditDocument, AuditDraft, AuditDraftError, AuditPosition, borrow_document_label,
     borrow_document_options, catalog_digest, clear_local_draft, draft_to_record,
-    clear_local_draft_markers, duplicate_position_key, load_local_draft, load_packet_draft,
+    clear_local_draft_pending_markers, duplicate_position_key, load_local_draft, load_packet_draft,
     load_packet_lampirans, load_template, local_draft_path, mark_local_draft_posting,
     merge_live_reload, next_free_position, position_choice_options, position_label,
     reconcile_draft_catalog, resolve_borrow_document, resolve_position_value,
@@ -772,7 +772,7 @@ class _AuditLiveWrite:
             self.status.setText(copy_text('audit_program.error.post_start'))
             return
         if not self._start(case_url, 'audit_program.post_loading', save=True, digest=digest, overlay=overlay):
-            clear_local_draft_markers(self.local_draft_path)
+            clear_local_draft_pending_markers(self.local_draft_path)
             self.status.setText(copy_text('audit_program.error.post_start'))
             return
         self._post = draft
@@ -984,7 +984,7 @@ class AuditProgramDialog(_AuditLayout, _AuditRows, _AuditRowEditors, _AuditLocal
         if phase is Phase.POSTING and (
                 status == 'BLOCKED'
                 or (status == 'CANCELLED' and not self._write_confirmed)):
-            clear_local_draft_markers(self.local_draft_path)
+            clear_local_draft_pending_markers(self.local_draft_path)
         if status == 'COMPLETE' and phase is Phase.POSTING:
             self._baseline = self._post
             self._live_baseline = self._post
