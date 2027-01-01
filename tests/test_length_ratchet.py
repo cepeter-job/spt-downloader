@@ -155,6 +155,7 @@ def test_ratchet_end_to_end_committed_bytes_boundaries_classes_and_multiplicity(
         _class_with_method("Holder", "long_method", 201),  # long class + nested long method
     ], "candidate")
     current_counts = current_long_counts(tmp_path, candidate_rev)
+    assert current_long_counts(tmp_path, "HEAD^") == baseline_counts
 
     violations, stale = evaluate_length_ratchet(current_counts, legacy_units)
     violation_keys = {key for key, _current, _allowed in violations}
@@ -171,6 +172,24 @@ def test_ratchet_end_to_end_committed_bytes_boundaries_classes_and_multiplicity(
     assert stale == ["fixture.py::function::fixed_long"]
     assert "fixture.py::function::grown_long" not in violation_keys
     assert "fixture.py::class::LegacyClass" not in violation_keys
+
+
+def test_inventory_passes_revision_after_git_option_terminator(monkeypatch, tmp_path):
+    commit = "a" * 40
+    commands = []
+
+    def git_command(args, *, cwd, text=False):
+        assert cwd == tmp_path
+        commands.append(args)
+        return commit + "\n" if text else b""
+
+    monkeypatch.setattr(subprocess, "check_output", git_command)
+
+    assert inventory(tmp_path, "HEAD^")["revision"] == commit
+    assert commands == [
+        ["git", "rev-parse", "--verify", "--end-of-options", "HEAD^^{commit}"],
+        ["git", "ls-tree", "-r", "-z", "--name-only", commit],
+    ]
 
 
 def test_refactored_units_avoid_statement_packing():

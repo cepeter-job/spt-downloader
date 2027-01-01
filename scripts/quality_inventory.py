@@ -8,7 +8,8 @@ import subprocess
 def inventory(root, revision='HEAD'):
     """Parse immutable Git bytes so dirty/deleted files cannot alter this audit."""
     commit = subprocess.check_output(
-        ['git', 'rev-parse', '--verify', revision + '^{commit}'], cwd=root, text=True).strip()
+        ['git', 'rev-parse', '--verify', '--end-of-options', revision + '^{commit}'],
+        cwd=root, text=True).strip()
     names = subprocess.check_output(
         ['git', 'ls-tree', '-r', '-z', '--name-only', commit], cwd=root).decode('utf-8')
     paths = [Path(p) for p in names.split('\0') if p.endswith('.py')]

@@ -62,7 +62,7 @@ def _write(sheet, row, column, value):
 
 def _parse_amount_text(text, *, max_fraction, currency_marker):
     if currency_marker:
-        marker = re.fullmatch(r'Rp\.?\s*\|\s*([^|]+)', text)
+        marker = re.fullmatch(r'Rp\.?\s*\|\s*+([^|]+)', text)
         if marker:
             text = marker.group(1)
     fraction = r'(?:,[0-9]{1,' + str(max_fraction) + r'})?'
@@ -143,7 +143,7 @@ def _header_key(value):
     # DOM text can include a date-format hint or a tooltip, neither is a column.
     # Raw source headers are retained; only the matching key is transformed.
     text = re.split(r'\bTooltip\s*:', str(value or ''), maxsplit=1, flags=re.I)[0]
-    text = re.sub(r'\s*\(dd-mm-yyyy\)\s*$', '', text, flags=re.I)
+    text = re.sub(r'\(dd-mm-yyyy\)$', '', text.rstrip(), flags=re.I)
     return _key(text)
 
 

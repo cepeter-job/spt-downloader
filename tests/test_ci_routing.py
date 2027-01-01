@@ -384,6 +384,16 @@ def test_documentation_push_cannot_cancel_or_replace_an_unfinished_main_code_bui
     assert _expression(concurrency['cancel-in-progress']) == "github.event_name=='pull_request'"
 
 
+def test_actionlint_download_enforces_https_and_checks_archive_before_extraction():
+    from support_workflows import load_workflow
+
+    route = load_workflow(ROOT / '.github/workflows/windows-build.yml')['jobs']['route']
+    download, = [step['run'] for step in route['steps'] if step.get('name') ==
+                 'Validate Actions syntax with verified actionlint']
+    assert '--proto =https' in download and '--proto-redir =https' in download
+    assert download.index('curl ') < download.index('sha256sum --check') < download.index('tar ')
+
+
 def _runtime_uv_pin():
     # Inspect the literal without importing platform-specific product modules.
     import ast

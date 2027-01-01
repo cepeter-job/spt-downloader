@@ -203,7 +203,7 @@ def _processing_page_identity(processing_rows, canonical_id, seen_processing_ids
 
 def _processing_page_valid(page_total, processing_rows, first, total):
     return (type(page_total) is int
-            and 0 <= len(processing_rows) <= MY_CASE_PAGE_SIZE
+            and len(processing_rows) <= MY_CASE_PAGE_SIZE
             and page_total >= 0
             and page_total >= first + len(processing_rows)
             and (total is None or total == page_total))
@@ -303,7 +303,7 @@ def _project(row, year=None):
 def _valid_case_list_page(page_total, data, first):
     return (type(page_total) is int
             and isinstance(data, list)
-            and 0 <= len(data) <= MY_CASE_PAGE_SIZE
+            and len(data) <= MY_CASE_PAGE_SIZE
             and page_total >= 0
             and page_total >= first + len(data))
 

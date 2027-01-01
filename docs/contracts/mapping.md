@@ -32,6 +32,7 @@ validated label anchors and exact target/source row map. Every present source ca
 mapped amount row must match its target meaning; the sparse legacy anchor layout may leave
 intermediate captions blank, but formula or Excel error caption cells are never treated as
 blank, and a compacted export with taxable income at a mapped tax or fiscal row is rejected.
+Caption matching removes at most one trailing asterisk and its preceding whitespace in linear time.
 A wrong-taxpayer or partially matched layout is rejected and left blank.
 
 The Qt **Buat KKP Konsolidasi** action applies the stricter
