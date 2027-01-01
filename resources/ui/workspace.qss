@@ -89,3 +89,60 @@ QWidget#workspaceShell QLabel[resultStatus="partial"] {
 }
 QWidget#workspaceShell QListWidget:focus { border: 2px solid #043f78; }
 QWidget#workspaceShell QListWidget::item { padding: 4px 0; }
+
+QWidget#workspaceShell[workspaceTheme="dark"],
+QWidget#workspaceShell[workspaceTheme="dark"] QWidget#workspaceBody,
+QWidget#workspaceShell[workspaceTheme="dark"] QScrollArea#workspaceScroll {
+    background: #19212a;
+}
+QWidget#workspaceShell[workspaceTheme="dark"] QFrame[panel="scope"],
+QWidget#workspaceShell[workspaceTheme="dark"] QFrame[panel="download"],
+QWidget#workspaceShell[workspaceTheme="dark"] QFrame[panel="output"],
+QWidget#workspaceShell[workspaceTheme="dark"] QFrame[panel="dock"] {
+    background: #232d38; border-color: #516276;
+}
+QWidget#workspaceShell[workspaceTheme="dark"] QFrame[panel="placeholder"] {
+    background: #202935; border-color: #788ca3;
+}
+QWidget#workspaceShell[workspaceTheme="dark"] QLabel {
+    background: transparent; color: #edf2f8;
+}
+QWidget#workspaceShell[workspaceTheme="dark"] QLabel[role="caption"],
+QWidget#workspaceShell[workspaceTheme="dark"] QLabel[role="flowArrow"],
+QWidget#workspaceShell[workspaceTheme="dark"] QFrame[panel="placeholder"] QLabel {
+    color: #b8c8da;
+}
+QWidget#workspaceShell[workspaceTheme="dark"] QLabel[role="flowArrow"][flowState="done"] {
+    color: #8cddbb;
+}
+QWidget#workspaceShell[workspaceTheme="dark"] QFrame[panel="upload"] {
+    background: #362b1d; border-color: #d4a34a;
+}
+QWidget#workspaceShell[workspaceTheme="dark"] QFrame[panel="upload"] QLabel {
+    color: #ffdf9c;
+}
+QWidget#workspaceShell[workspaceTheme="dark"] QLabel[role="resultStatus"] {
+    background: #303e4e; color: #edf2f8; border-color: #657b94;
+}
+QWidget#workspaceShell[workspaceTheme="dark"] QFrame[panel="download"][resultStatus="receipt"],
+QWidget#workspaceShell[workspaceTheme="dark"] QFrame[panel="download"][resultStatus="complete"],
+QWidget#workspaceShell[workspaceTheme="dark"] QLabel[resultStatus="receipt"],
+QWidget#workspaceShell[workspaceTheme="dark"] QLabel[resultStatus="complete"] {
+    border-color: #83cbae;
+}
+QWidget#workspaceShell[workspaceTheme="dark"] QLabel[resultStatus="receipt"],
+QWidget#workspaceShell[workspaceTheme="dark"] QLabel[resultStatus="complete"] {
+    background: #183a30; color: #a4eacb;
+}
+QWidget#workspaceShell[workspaceTheme="dark"] QFrame[panel="download"][resultStatus="partial"],
+QWidget#workspaceShell[workspaceTheme="dark"] QLabel[resultStatus="partial"] {
+    border-color: #d4a34a;
+}
+QWidget#workspaceShell[workspaceTheme="dark"] QLabel[resultStatus="partial"] {
+    background: #42311b; color: #ffdf9c;
+}
+QWidget#workspaceShell[workspaceTheme="dark"] QPushButton:focus,
+QWidget#workspaceShell[workspaceTheme="dark"] QComboBox:focus,
+QWidget#workspaceShell[workspaceTheme="dark"] QListWidget:focus {
+    border-color: #9cc7ff;
+}

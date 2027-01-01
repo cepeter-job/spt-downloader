@@ -8,11 +8,13 @@ from .credentials import ALLOWED_ORIGINS, LOGIN_ORIGIN
 from .job_pruning import DEFAULT_KEEP_JOBS, validate_keep_jobs
 from .paths import StorageFolderError
 from .ui_copy import copy_text
+from .ui_style import DEFAULT_THEME, THEME_CHOICES
 
 
 DEFAULTS = {
     'browser': 'msedge', 'headless': True, 'login_origin': LOGIN_ORIGIN, 'identifier': '',
     'detail_source': 'json-first', 'keep_jobs': DEFAULT_KEEP_JOBS, 'storage_folder': '',
+    'theme': DEFAULT_THEME,
 }
 DETAIL_SOURCE_LABELS = {
     'dom': copy_text('main.source.label.dom'),
@@ -55,6 +57,8 @@ def load_preferences(root):
         result['keep_jobs'] = data['keep_jobs']
     if isinstance(data.get('storage_folder'), str):
         result['storage_folder'] = data['storage_folder']
+    if data.get('theme') in THEME_CHOICES:
+        result['theme'] = data['theme']
     return result
 
 
@@ -70,6 +74,8 @@ def save_preferences(root, data):
     if type(allowed['headless']) is not bool or not isinstance(allowed['identifier'], str):
         raise ValueError('Preferensi tidak valid.')
     if not isinstance(allowed['storage_folder'], str):
+        raise ValueError('Preferensi tidak valid.')
+    if allowed['theme'] not in THEME_CHOICES:
         raise ValueError('Preferensi tidak valid.')
     root = Path(root)
     root.mkdir(parents=True, exist_ok=True)

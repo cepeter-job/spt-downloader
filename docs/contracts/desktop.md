@@ -248,14 +248,16 @@ Source and frozen GUI self-tests check wide and narrow placement and stylesheet
 loading, the applied qt-material theme, the visible Stop control during a
 synthetic job, and opening Audit Program with its bundled catalog and selected
 case-year without starting a worker. The frozen report's `checks` gate includes
-`material_theme`.
+`material_theme`, which requires both bundled palettes and their icons.
 
-The app-wide base style is qt-material `light_blue.xml` with brand primary
-`#0b66b4`, applied by `spt_desktop.ui_style.apply_theme` in the launcher and the
-GUI self-test. The theme loads from qt-material's absolute package path (a
-same-named file in the launch directory is ignored; the self-test proves it), and
-generated theme icons live in a private per-process temporary directory removed at
-exit, never the shared `~/.qt_material` location. The theme install keeps the system font family, strips qt-material's
+Choose **Terang** or **Gelap** under **Pengaturan → Tema**. **Simpan** applies
+the theme to the workspace and dialogs and saves it for the next launch.
+Missing or unrecognized choices use **Terang**. The light palette uses
+qt-material `light_blue.xml` with brand blue `#0b66b4`; the dark palette uses
+`dark_blue.xml`. Both load from absolute package paths, so same-named files
+in the launch directory are ignored. Each palette has a distinct Qt icon
+prefix under a private per-process temporary directory removed at exit.
+The theme keeps the system font family and strips qt-material's
 universal pixel font size, fixed control heights and text transforms: the Qt view
 owns widget placement, reflow thresholds, control metrics, and font adjustments
 relative to the system font, and `resources/ui/id-ID.xml` owns rendered copy.

@@ -36,7 +36,7 @@ from .workspace_scope import WorkspaceSelection
 
 class _WorkspaceScope:
     def __init__(self, workspace, *, controller_factory=JobController, automatic_updates=True,
-                 startup_pruning=False):
+                 startup_pruning=False, preferences=None):
         super().__init__({
             'cases': self.refresh_cases, 'spt': lambda: self._start_download('spt'),
             'mpn': lambda: self._start_download('mpn'), 'faktur': lambda: self._start_download('faktur'),
@@ -49,7 +49,8 @@ class _WorkspaceScope:
             'copy_path': lambda: self._use_folder(copy=True), 'logs': self._open_logs,
         }, self._change_scope)
         self.workspace = Path(workspace)
-        self.preferences = load_preferences(self.workspace)
+        self.preferences = load_preferences(self.workspace) if preferences is None else preferences
+        self.set_workspace_theme(self.preferences['theme'])
         self.selection = WorkspaceSelection()
         self.controller = controller_factory(self.workspace, self.on_event)
         self.controller.keep_jobs = self.preferences['keep_jobs']
@@ -516,6 +517,8 @@ class _WorkspaceDownloads:
     def _apply_preferences(self, preferences):
         previous, self.preferences = self.preferences, preferences
         self.controller.keep_jobs = preferences['keep_jobs']
+        if previous['theme'] != preferences['theme']:
+            self.set_workspace_theme(preferences['theme'])
         if previous['identifier'] != preferences['identifier']:
             self._clear_scope()
         elif previous['storage_folder'] != preferences['storage_folder']:

@@ -11,7 +11,7 @@ from tempfile import TemporaryDirectory
 
 import PySide6
 import shiboken6
-from PySide6.QtCore import qVersion
+from PySide6.QtCore import QFile, qVersion
 from PySide6.QtWidgets import QApplication
 
 from . import diagnostics
@@ -25,6 +25,15 @@ from .ui_style import apply_theme
 def require(condition, description):
     if not condition:
         raise RuntimeError(description)
+
+
+def _check_material_themes(application):
+    apply_theme(application, 'dark')
+    require('#83b9ff' in application.styleSheet(), 'Dark Material theme loaded')
+    require(QFile.exists('sptmaterialdark:/primary/downarrow.svg'), 'Dark Material icons loaded')
+    apply_theme(application)
+    require('#0b66b4' in application.styleSheet(), 'Light Material theme loaded')
+    require(QFile.exists('sptmateriallight:/primary/downarrow.svg'), 'Light Material icons loaded')
 
 
 def _check_layout(application, window):
@@ -115,12 +124,13 @@ def self_test(report):
     with TemporaryDirectory(prefix='spt-qt-selftest-') as workspace:
         # A malformed same-name theme file in the launch directory must not
         # replace the bundled theme.
-        (Path(workspace) / 'light_blue.xml').write_text(
-            '<resources><color name="primaryColor">broken', encoding='utf-8')
+        for theme in ('light_blue.xml', 'dark_blue.xml'):
+            (Path(workspace) / theme).write_text(
+                '<resources><color name="primaryColor">broken', encoding='utf-8')
         previous_directory = os.getcwd()
         os.chdir(workspace)
         try:
-            apply_theme(application)
+            _check_material_themes(application)
             window = QtWorkspaceApp(Path(workspace), automatic_updates=False)
             try:
                 checks = _check_layout(application, window)

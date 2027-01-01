@@ -250,6 +250,12 @@ class _WorkspaceLayout:
         scope_layout.addWidget(self.scope_editor)
         body.addWidget(panel)
 
+    def set_workspace_theme(self, theme):
+        shell = self.centralWidget()
+        shell.setProperty('workspaceTheme', theme)
+        # Reapply the sheet so Qt reevaluates the palette selectors on its children.
+        shell.setStyleSheet(shell.styleSheet())
+
     def _reflow(self, width, height):
         self.columns.setDirection(QBoxLayout.Direction.LeftToRight if width >= _WIDE_WIDTH
                                   else QBoxLayout.Direction.TopToBottom)

@@ -8,6 +8,9 @@ import sys
 import tempfile
 from pathlib import Path
 
+DEFAULT_THEME = 'light'
+_THEME_FILES = {'light': 'light_blue.xml', 'dark': 'dark_blue.xml'}
+THEME_CHOICES = tuple(_THEME_FILES)
 _ICON_PARENT: Path | None = None
 
 
@@ -53,8 +56,8 @@ def _strip_fixed_heights_and_transforms(stylesheet: str) -> str:
     return stylesheet
 
 
-def _package_theme_path() -> str:
-    """Absolute path to qt-material's own light_blue theme.
+def _package_theme_path(theme: str) -> str:
+    """Absolute path to the selected bundled theme.
 
     qt-material's ``get_theme`` resolves a bare theme name against the current
     working directory before the package directory, so a same-named file in
@@ -62,7 +65,7 @@ def _package_theme_path() -> str:
     path keeps the bundled theme authoritative in source and frozen runs.
     """
     module = importlib.import_module('qt_material')
-    return str(Path(module.__file__).resolve().parent / 'themes' / 'light_blue.xml')
+    return str(Path(module.__file__).resolve().parent / 'themes' / _THEME_FILES[theme])
 
 
 def _process_icon_parent() -> str:
@@ -82,24 +85,48 @@ def _process_icon_parent() -> str:
     return str(_ICON_PARENT)
 
 
-def apply_theme(application) -> None:
-    """Apply the qt-material light theme with the brand blue primary.
+def build_theme_stylesheet(application, theme: str) -> str:
+    """Prepare a bundled theme without changing the visible stylesheet.
 
     The import is lazy and ordered: qt_material resolves its Qt bindings from
     ``sys.modules``, so PySide6 must be imported first.
     """
-    importlib.import_module('PySide6.QtWidgets')
+    from PySide6.QtCore import QDir
     from qt_material import build_stylesheet
 
+    extra = {'font_family': f'"{application.font().family()}"', 'density_scale': '0'}
+    if theme == DEFAULT_THEME:
+        extra['primaryColor'] = '#0b66b4'
+    else:
+        extra.update(primaryColor='#83b9ff', primaryLightColor='#244e7c')
+    icon_dir = str(Path(_process_icon_parent()) / theme)
+    palette = application.palette()
+    icon_paths = QDir.searchPaths('icon')
+    try:
+        stylesheet = build_stylesheet(
+            theme=_package_theme_path(theme), extra=extra, parent=icon_dir, export=True,
+        )
+    finally:
+        # qt-material updates the application palette and shared prefix while building.
+        application.setPalette(palette)
+        QDir.setSearchPaths('icon', icon_paths)
+    if stylesheet is None:
+        raise OSError('Bundled Qt theme unavailable')
+    # Qt caches stylesheet pixmaps by URL; each palette needs its own icon prefix.
+    icon_prefix = f'sptmaterial{theme}'
+    QDir.setSearchPaths(icon_prefix, [icon_dir])
+    stylesheet = stylesheet.replace('icon:/', f'{icon_prefix}:/')
+    if theme == 'dark':
+        stylesheet += """
+QTableView::item:selected:focus, QTreeView::item:selected:focus, QListView::item:selected:focus {
+    color: #0b1120; selection-color: #0b1120;
+}
+"""
+    return _strip_universal_font_size(_strip_fixed_heights_and_transforms(stylesheet))
+
+
+def apply_theme(application, theme: str = DEFAULT_THEME) -> None:
+    """Install the selected bundled theme at startup."""
+    stylesheet = build_theme_stylesheet(application, theme)
     application.setStyle('Fusion')
-    stylesheet = build_stylesheet(
-        theme=_package_theme_path(),
-        extra={
-            'primaryColor': '#0b66b4',
-            'font_family': f'"{application.font().family()}"',
-            'density_scale': '0',
-        },
-        parent=_process_icon_parent(),
-    )
-    application.setStyleSheet(
-        _strip_universal_font_size(_strip_fixed_heights_and_transforms(stylesheet)))
+    application.setStyleSheet(stylesheet)

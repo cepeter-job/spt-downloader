@@ -4,7 +4,7 @@ from datetime import datetime
 
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (
-    QCheckBox, QComboBox, QDialog, QFileDialog, QFormLayout, QHBoxLayout, QLineEdit,
+    QApplication, QCheckBox, QComboBox, QDialog, QFileDialog, QFormLayout, QHBoxLayout, QLineEdit,
     QMessageBox, QSpinBox, QTabWidget, QVBoxLayout, QWidget,
 )
 
@@ -20,6 +20,7 @@ from .paths import StorageFolderError, downloads_folder, validate_storage_folder
 from .qt_interactions import RowPickerDialog
 from .qt_workspace import action_button, plain_label
 from .ui_copy import copy_text, format_text
+from .ui_style import build_theme_stylesheet
 
 
 _STORAGE_FIELDS = (
@@ -85,6 +86,10 @@ class _SettingsLayout:
         for name, label in DETAIL_SOURCE_LABELS.items():
             self.detail_source.addItem(label, name)
         self.detail_source.setCurrentIndex(self.detail_source.findData(preferences['detail_source']))
+        self.theme = QComboBox()
+        self.theme.addItem(copy_text('settings.theme.light'), 'light')
+        self.theme.addItem(copy_text('settings.theme.dark'), 'dark')
+        self.theme.setCurrentIndex(self.theme.findData(preferences['theme']))
         self.keep_jobs = QSpinBox()
         self.keep_jobs.setRange(0, 100)
         self.keep_jobs.setValue(preferences['keep_jobs'])
@@ -94,6 +99,7 @@ class _SettingsLayout:
             ('settings.appportal.username', self.appportal),
             ('settings.field.label.browser', self.browser),
             ('settings.field.label.sumber.detail.spt', self.detail_source),
+            ('settings.theme.label', self.theme),
             ('settings.field.label.jumlah.cache.job.0.nonaktif', self.keep_jobs),
         ):
             label = plain_label(copy_text(key))
@@ -385,7 +391,7 @@ class SettingsDialog(_SettingsLayout, _StorageMaintenance, QDialog):
             browser=self.browser.currentData(), headless=self.headless.isChecked(),
             login_origin=LOGIN_ORIGIN, identifier=self.identifier.text(),
             detail_source=self.detail_source.currentData(), keep_jobs=self.keep_jobs.value(),
-            storage_folder=self.storage,
+            storage_folder=self.storage, theme=self.theme.currentData(),
         )
 
     def _save(self):
@@ -432,11 +438,17 @@ class SettingsDialog(_SettingsLayout, _StorageMaintenance, QDialog):
         self.status.setText(text)
 
     def _save_preferences(self, preferences):
+        application = QApplication.instance()
+        stylesheet = None
         try:
+            if preferences['theme'] != self.preferences['theme']:
+                stylesheet = build_theme_stylesheet(application, preferences['theme'])
             save_preferences(self.workspace, preferences)
         except OSError as error:
             self._save_failed(error)
             return False
+        if stylesheet is not None:
+            application.setStyleSheet(stylesheet)
         self.preferences = preferences
         self.pending_vault_change = None
         self.apply_preferences(preferences)
