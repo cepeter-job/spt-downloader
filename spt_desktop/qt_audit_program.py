@@ -852,6 +852,10 @@ class _AuditLiveWrite:
 
 class AuditProgramDialog(_AuditLayout, _AuditRows, _AuditRowEditors, _AuditLocalDraft,
                          _AuditLiveLoad, _AuditLiveWrite, QDialog):
+    @property
+    def _live_loaded(self):
+        return self._state.live_loaded
+
     def update_job(self, event, message, *, closing=False):
         if event['type'] != 'terminal':
             if not (self._stopping or self._load_period_mismatch):
