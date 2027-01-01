@@ -221,7 +221,7 @@ def _thin_grid(sheet, first, last, width):
 
 def _induk_slot_variants(caption):
     alias = _INDUK_V10_CAPTION_ALIASES.get(caption)
-    return (caption, alias) if alias else (caption,)
+    return (caption, alias or caption)
 
 
 def _induk_slot_matches(fields, group, name, caption):
@@ -229,16 +229,6 @@ def _induk_slot_matches(fields, group, name, caption):
     return [(index, field) for index, field in enumerate(fields)
             if field.get('group') == group and field.get('field', '') == name
             and field.get('label') in variants]
-
-
-def _induk_identity_slots(fields, dom_shape):
-    slots = list(_INDUK_IDENTITY)
-    if dom_shape:
-        return slots
-    if any((field.get('group'), field.get('field'), field.get('label'))
-           == INDUK_ACCOUNTING_METHOD_FIELD for field in fields):
-        slots.insert(4, INDUK_ACCOUNTING_METHOD_FIELD)
-    return slots
 
 
 def _induk_display_label(group, caption, strip_number):
@@ -282,7 +272,8 @@ def _induk_slot_dispositions(fields, used, section=None):
         matches = _induk_slot_matches(fields, group, name, caption)
         reported = caption
         if not matches:
-            if (missing_unprojected is not None
+            if (caption == 'Ganti SPT sebelumnya'
+                    and missing_unprojected is not None
                     and not any(variant in missing_unprojected
                                 for variant in _induk_slot_variants(caption))):
                 status = 'not_applicable'
@@ -464,52 +455,85 @@ def _dom_induk_extra(fields):
         yield heading, entries
 
 
-def _induk(sheet, sections):
-    _clean_page(sheet, {'A': 110.7109375, 'B': 49.7109375, 'C': 36})
-    sheet.column_dimensions['B'].bestFit = True
-    _write(sheet, 1, 1, 'INDUK')
-    _write(sheet, 1, 2, None)
-    title_font = copy(sheet['A1'].font)
-    title_font.bold = True
-    sheet['A1'].font = title_font
-    fields = [field for section in sections for field in section.get('fields', [])]
-    used, blocks = set(), []
-    dom_shape = _dom_induk_shape(sections)
-    declarations = [('', _induk_identity_slots(fields, dom_shape)),
+def _induk_declarations(dom_shape, dom_choices):
+    declarations = [('', _INDUK_IDENTITY),
         (_INDUK_INCOME_GROUP[3:] + ' ', _INDUK_INCOME),
         ('PENGHITUNGAN PPh', _INDUK_CALCULATIONS[:4]),
         ('PENGURANG PPh TERUTANG ', _INDUK_CALCULATIONS[4:8]),
         ('PPh KURANG/LEBIH BAYAR ', _INDUK_CALCULATIONS[8:-1]),
         (None, _INDUK_CALCULATIONS[-1:])]
-    dom_choices = _dom_induk_choices(fields, sections)
+    if not dom_shape:
+        declarations.append(('', [INDUK_ACCOUNTING_METHOD_FIELD]))
     if dom_choices.get(_DOM_INDUK_G_GROUP):
         declarations.insert(-1, (_DOM_INDUK_G_HEADING, []))
+    return declarations
+
+
+def _induk_block_items(fields, slots, heading, dom_choices, used):
+    strip_number = heading != ''
+    output = []
+    for group, name, caption in slots:
+        matches = _induk_slot_matches(fields, group, name, caption)
+        if len(matches) != 1:
+            continue
+        index, field = matches[0]
+        used.add(index)
+        if _present(field.get('value')):
+            actual = field.get('label', caption)
+            label = _induk_display_label(group, actual, strip_number)
+            kind = _induk_field_kind(strip_number, name, actual)
+            output.append((index, label, field['value'], kind))
+    # Add the independently captured answer without consuming or
+    # rewriting its monetary/composite companion. Keep tariff last.
+    group = slots[0][0] if slots and heading else (
+        _DOM_INDUK_G_GROUP if heading == _DOM_INDUK_G_HEADING else None)
+    for item in dom_choices.get(group, []):
+        used.add(item[0])
+        output.append(item)
+    return output
+
+
+def _induk_blocks(fields, declarations, dom_choices):
+    used, blocks = set(), []
     for heading, slots in declarations:
-        strip_number = heading != ''
-        output = []
-        for group, name, caption in slots:
-            matches = _induk_slot_matches(fields, group, name, caption)
-            if len(matches) != 1:
-                continue
-            index, field = matches[0]
-            used.add(index)
-            if _present(field.get('value')):
-                actual = field.get('label', caption)
-                label = _induk_display_label(group, actual, strip_number)
-                kind = _induk_field_kind(strip_number, name, actual)
-                output.append((index, label, field['value'], kind))
-        # Add the independently captured answer without consuming or
-        # rewriting its monetary/composite companion. Keep tariff last.
-        group = slots[0][0] if slots and heading else (
-            _DOM_INDUK_G_GROUP if heading == _DOM_INDUK_G_HEADING else None)
-        for item in dom_choices.get(group, []):
-            used.add(item[0])
-            output.append(item)
-        blocks.append((heading, output))
-    if dom_shape:
-        extra = list(_dom_induk_extra(fields))
-        used.update(index for _, block in extra for index, *_ in block)
-        blocks.extend(extra)
+        blocks.append((heading, _induk_block_items(
+            fields, slots, heading, dom_choices, used)))
+    return used, blocks
+
+
+def _induk_heading(sheet, row, heading, declarations):
+    _write(sheet, row, 1, heading)
+    horizontal = Side(style='thin', color=Color(indexed=64))
+    bordered = heading != declarations[1][0]
+    for column in (1, 2):
+        cell = sheet.cell(row, column)
+        font = copy(cell.font)
+        font.bold = True
+        cell.font = font
+        if bordered:
+            cell.border = Border(left=Side(), right=Side(),
+                                 top=horizontal, bottom=horizontal)
+    if bordered:
+        sheet.cell(row, 2).number_format = ACCOUNTING_LITERAL
+    return row + 1
+
+
+def _induk_field(sheet, row, field_index, caption, value, kind, used):
+    _write(sheet, row, 1, caption)
+    if kind == 'money':
+        if not _write_amount(sheet, row, 2, value):
+            used.remove(field_index)
+        sheet.cell(row, 2).number_format = ACCOUNTING_LITERAL
+    else:
+        if kind == 'tariff' and isinstance(value, str):
+            value = re.sub(r'^[0-9]+\.(?=\s*[A-Za-z])\s*', '', value, count=1)
+        _write(sheet, row, 2, value)
+        if kind == 'choice':
+            sheet.cell(row, 2).number_format = ACCOUNTING_LITERAL
+    return row + 1
+
+
+def _induk_write_blocks(sheet, blocks, declarations, used):
     row = 2
     separated = False
     for block_index, (heading, block) in enumerate(blocks):
@@ -519,45 +543,41 @@ def _induk(sheet, sections):
             row += 1  # Reviewed single identity/section separator.
             separated = True
         if heading:
-            _write(sheet, row, 1, heading)
-            horizontal = Side(style='thin', color=Color(indexed=64))
-            for column in (1, 2):
-                cell = sheet.cell(row, column)
-                font = copy(cell.font)
-                font.bold = True
-                cell.font = font
-                if heading != declarations[1][0]:
-                    cell.border = Border(left=Side(), right=Side(), top=horizontal, bottom=horizontal)
-            if heading != declarations[1][0]:
-                sheet.cell(row, 2).number_format = ACCOUNTING_LITERAL
-            row += 1
+            row = _induk_heading(sheet, row, heading, declarations)
         first = row
         for field_index, caption, value, kind in block:
-            _write(sheet, row, 1, caption)
-            if kind == 'money':
-                if not _write_amount(sheet, row, 2, value):
-                    used.remove(field_index)
-                sheet.cell(row, 2).number_format = ACCOUNTING_LITERAL
-            else:
-                if kind == 'tariff' and isinstance(value, str):
-                    value = re.sub(r'^[0-9]+\.(?=\s*[A-Za-z])\s*', '', value, count=1)
-                _write(sheet, row, 2, value)
-                if kind == 'choice':
-                    sheet.cell(row, 2).number_format = ACCOUNTING_LITERAL
-            row += 1
-        if block:
-            _thin_grid(sheet, first, row - 1, 2)
-    derived = {}
+            row = _induk_field(sheet, row, field_index, caption, value, kind, used)
+        _thin_grid(sheet, first, row - 1, 2)
+
+
+def _induk_derived(sections, fields, used):
     reason = next((section.get('projection_reason') for section in sections
                    if section.get('projection_complete') is False), None)
-    if reason is not None:
-        # A projected section that is still partial must never be reported as a
-        # complete worksheet; keep the derivation signal separate from counts.
-        derived = {'derived_complete': False, 'derived_reason': reason}
-        if reason == 'unprojected_induk_captions':
-            derived.update(_induk_slot_dispositions(
-                fields, used, sections[0] if len(sections) == 1 else None))
-        derived.update(_induk_caption_report(sections))
+    if reason is None:
+        return {}
+    # A projected section that is still partial must never be reported as a
+    # complete worksheet; keep the derivation signal separate from counts.
+    derived = {'derived_complete': False, 'derived_reason': reason}
+    if reason == 'unprojected_induk_captions':
+        derived.update(_induk_slot_dispositions(
+            fields, used, sections[0] if len(sections) == 1 else None))
+    derived.update(_induk_caption_report(sections))
+    return derived
+
+
+def _induk_mapping_flags(report):
+    complete = (
+        report['unresolved_slot_count'] == 0 and report['unmapped_fields'] == 0
+        and report.get('retained_evidence_tables') == 1
+        and report.get('other_unmapped_tables') == report.get('other_unmapped_rows') == 0)
+    return {'reviewed_slot_mapping_complete': complete,
+            'reviewed_mapping_complete': complete,
+            'reviewed_mapping_status': ('complete_with_retained_evidence'
+                                        if complete else 'unresolved')}
+
+
+def _induk_report(sections, fields, used):
+    derived = _induk_derived(sections, fields, used)
     source_tables = [table for section in sections for table in section.get('tables', [])]
     report = _clean_report([field for index, field in enumerate(fields) if index not in used],
                            [{**table, 'complete': False} for table in source_tables],
@@ -565,14 +585,29 @@ def _induk(sheet, sections):
     if 'reviewed_slot_count' in report:
         # This is a distinct worksheet disposition metric, never a promotion
         # of the historical source/derived/raw-custody completeness contract.
-        report['reviewed_slot_mapping_complete'] = (
-            report['unresolved_slot_count'] == 0 and report['unmapped_fields'] == 0
-            and report.get('retained_evidence_tables') == 1
-            and report.get('other_unmapped_tables') == report.get('other_unmapped_rows') == 0)
-        report['reviewed_mapping_complete'] = report['reviewed_slot_mapping_complete']
-        report['reviewed_mapping_status'] = ('complete_with_retained_evidence'
-            if report['reviewed_mapping_complete'] else 'unresolved')
+        report.update(_induk_mapping_flags(report))
     return report
+
+
+def _induk(sheet, sections):
+    _clean_page(sheet, {'A': 110.7109375, 'B': 49.7109375, 'C': 36})
+    sheet.column_dimensions['B'].bestFit = True
+    _write(sheet, 1, 1, 'INDUK')
+    _write(sheet, 1, 2, None)
+    title_font = copy(sheet['A1'].font)
+    title_font.bold = True
+    sheet['A1'].font = title_font
+    fields = [field for section in sections for field in section.get('fields', [])]
+    dom_shape = _dom_induk_shape(sections)
+    dom_choices = _dom_induk_choices(fields, sections)
+    declarations = _induk_declarations(dom_shape, dom_choices)
+    used, blocks = _induk_blocks(fields, declarations, dom_choices)
+    if dom_shape:
+        extra = list(_dom_induk_extra(fields))
+        used.update(index for _, block in extra for index, *_ in block)
+        blocks.extend(extra)
+    _induk_write_blocks(sheet, blocks, declarations, used)
+    return _induk_report(sections, fields, used)
 
 
 def _l8_body(table, count):

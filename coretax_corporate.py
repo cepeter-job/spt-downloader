@@ -2210,7 +2210,11 @@ def _admit_induk_accounting_method(form, independent, lifetime, check_cancel, ga
            node.closest('ui-dropdown'))return 'accounting_method_wrapper_owner';
         if(node.id!=='AccountingMethod'||node.getAttribute('name')!=='AccountingMethod')
             return 'accounting_method_wrapper_name';
-        if(!node.getClientRects().length)return 'accounting_method_wrapper_visibility';
+        const style=getComputedStyle(node);
+        const rects=[...node.getClientRects()];
+        if(style.display==='none'||style.visibility!=='visible'||style.opacity==='0'||
+           !rects.some(rect=>rect.width>0&&rect.height>0))
+            return 'accounting_method_wrapper_visibility';
         if(node.getAttribute('optionlabel')!=='CodeDescription'||
            node.getAttribute('optionvalue')!=='Code')return 'accounting_method_option_binding';
         return 'accounting_method_structure_ok';

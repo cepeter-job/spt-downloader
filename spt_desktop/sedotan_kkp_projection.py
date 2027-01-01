@@ -52,6 +52,25 @@ _INDUK_LAYOUTS = {
     }),
 }
 
+_INDUK_EXPORT_LAYOUT = {
+    'PPh Badan': ('Induk', {
+        'A6': '1. NPWP',
+        'A7': '2. Nama',
+        'A16': 'PENGHITUNGAN PPh',
+        'A17': 'Penghasilan Neto Fiskal sebelum Fasilitas Pajak',
+        'A21': 'PENGURANG PPh TERUTANG ',
+        'A26': 'PPh KURANG/LEBIH BAYAR ',
+        'A27': 'PPh yang Kurang/Lebih Bayar',
+    }),
+}
+
+_INDUK_VALUE_ROWS = {
+    'PPh Badan': {
+        'legacy': {17: 17, 18: 18, 19: 19, 20: 21, 21: 22, 22: 23, 23: 24, 24: 26, 26: 14},
+        'export': {17: 17, 18: 18, 19: 20, 20: 22, 21: 23, 22: 24, 23: 25, 24: 27, 26: 14},
+    },
+}
+
 
 def _put(cell, value):
     if cell.data_type == 'f':
@@ -106,11 +125,20 @@ def _form(book, name):
     return book[name] if book is not None and name in book else None
 
 
+def _bound_induk_layout(book, family):
+    layouts = [('legacy', _INDUK_LAYOUTS[family])]
+    if family in _INDUK_EXPORT_LAYOUT:
+        layouts.append(('export', _INDUK_EXPORT_LAYOUT[family]))
+    for layout, (name, anchors) in layouts:
+        sheet = _form(book, name)
+        if sheet is not None and all(
+                _value(sheet, cell) == label for cell, label in anchors.items()):
+            return sheet, _INDUK_VALUE_ROWS.get(family, {}).get(layout, {})
+    return None, None
+
+
 def _bound_induk(book, family):
-    name, anchors = _INDUK_LAYOUTS[family]
-    sheet = _form(book, name)
-    return sheet if sheet is not None and all(
-        _value(sheet, cell) == label for cell, label in anchors.items()) else None
+    return _bound_induk_layout(book, family)[0]
 
 
 def _get(sheet, row, columns):

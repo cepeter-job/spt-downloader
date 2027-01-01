@@ -25,6 +25,11 @@ worker also leaves the period blank if the required Induk layout or a present Ba
 header does not match the supported layout. It leaves those returns out of `Sumber` and
 keeps dependent formulas blank. The merge never substitutes an older amendment. If no returns
 qualify, the result contains only the template layout, formulas, and labels for the selected year.
+For `PPh Badan`, the Induk reader strictly binds both complete reviewed layouts before
+copying cells: the legacy KKP anchor layout (`A6`/`A7`/`A17`/`A26`, `B6`) and the current
+exporter layout (`A6`/`A7`/`A16`/`A17`/`A21`/`A26`/`A27`, `B6`) each have their own
+validated label anchors and exact target/source row map. A wrong-taxpayer or partially
+matched layout is rejected and left blank.
 
 The Qt **Buat KKP Konsolidasi** action applies the stricter
 [workspace readiness gate](desktop.md#coretax-workspace). It requires every

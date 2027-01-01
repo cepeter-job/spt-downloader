@@ -22,6 +22,8 @@ from test_corporate_induk_independent import independent
 from test_corporate_induk_dependent import decode
 from test_corporate_induk_rate import inputs as rate_inputs
 from test_json_hybrid_native import browser as browser
+from support_templates import section as make_section
+from test_corporate_compact_export import export
 import support_json_corpus as corpus
 
 
@@ -50,7 +52,8 @@ def caption_proof(forms, *, rate=False, fiscal=True, amendment=True,
     proof = forms[0]['projection']
     proof['kind'] = CAPTION_KIND
     if amendment:
-        assert proof['controls'].pop() == 'ReplacementPrevious:absent'
+        removed = proof['controls'].pop()
+        assert removed == 'ReplacementPrevious:absent'
         if replacement != 'unproved':
             proof['controls'].append('ReplacementPrevious:' + replacement)
     proof['controls'].append('AccountingMethod')
@@ -147,6 +150,95 @@ def test_v10_normal_marks_omitted_replacement_not_applicable_in_workbook(tmp_pat
     assert mapping['unprojected_captions'] == report['unprojected_captions']
 
 
+def test_v10_non_replacement_missing_slot_stays_unbound_not_not_applicable(
+        tmp_path, monkeypatch):
+    packets, record, forms = caption_amendment(
+        monkeypatch, model='NORMAL', replacement='absent', code='BO001')
+    _, section, _ = decode(packets, record, forms)
+    section = json.loads(json.dumps(section))
+    section['fields'] = [field for field in section['fields'] if field['label'] != Q13]
+    book, reports = export(tmp_path, [section])
+    try:
+        report, = reports
+        slot, = [item for item in report['reviewed_slot_dispositions']
+                 if 'kredit pajak' in item['label']]
+        assert slot['status'] == 'unbound'
+        assert report['not_applicable_slot_count'] == 1
+        assert report['unresolved_slot_count'] == 2
+        assert sum(item['status'] == 'not_applicable'
+                   for item in report['reviewed_slot_dispositions']) == 1
+    finally:
+        book.close()
+
+
+def audit_slot_text(path):
+    book = load_workbook(path / 'resume.xlsx')
+    try:
+        notes = ' '.join(str(cell.value) for row in book['Audit'] for cell in row)
+    finally:
+        book.close()
+    start = notes.index('Slot template Induk:')
+    end = notes.find(' Pemetaan kontrol', start)
+    return notes[start:end if end != -1 else None]
+
+
+@pytest.mark.parametrize(('model', 'replacement'), [
+    ('NORMAL', 'absent'), ('AMENDMENT', 'visible')])
+def test_v10_audit_separates_bound_blank_and_not_applicable(
+        tmp_path, monkeypatch, model, replacement):
+    packets, record, forms = caption_amendment(
+        monkeypatch, model=model, replacement=replacement)
+    _, section, _ = decode(packets, record, forms)
+    book, _ = export(tmp_path, [section])
+    book.close()
+    note = audit_slot_text(tmp_path)
+    if model == 'NORMAL':
+        assert note == (
+            'Slot template Induk: 25/27 terikat (24 terisi, 1 kosong), '
+            '1 tidak berlaku; 1 belum terikat/ditolak (termasuk identitas '
+            'opsional). Tarif Pajak (D11) belum terikat; tidak menyimpulkan '
+            'tarif dari kode.')
+    else:
+        assert note == (
+            'Slot template Induk: 26/27 terikat (26 terisi, 0 kosong); 1 '
+            'belum terikat/ditolak (termasuk identitas opsional). Tarif Pajak '
+            '(D11) belum terikat; tidak menyimpulkan tarif dari kode.')
+
+
+def test_v10_normal_audit_all_bound_qualifies_not_applicable(tmp_path, monkeypatch):
+    packets, record, forms = caption_amendment(
+        monkeypatch, model='NORMAL', replacement='absent', code='BO001')
+    _, section, _ = decode(packets, record, forms)
+    section = json.loads(json.dumps(section))
+    section['fields'].append({'group': 'D. PENGHITUNGAN PPh', 'field': 'TaxRate',
+                              'label': '11. Tarif Pajak *',
+                              'value': '1.SYNTHETIC GENERAL'})
+    section['unprojected_captions'] = [
+        caption for caption in section['unprojected_captions']
+        if caption != '11. Tarif Pajak *']
+    book, _ = export(tmp_path, [section])
+    book.close()
+    note = audit_slot_text(tmp_path)
+    assert note == (
+        'Slot template Induk: 26/27 terikat (25 terisi, 1 kosong), 1 tidak '
+        'berlaku; 0 belum terikat/ditolak (termasuk identitas opsional). '
+        'Semua slot template yang ditinjau terikat atau tidak berlaku; status '
+        'historis PARTIAL dan bukti JSON tetap dipertahankan.')
+
+
+def test_legacy_audit_keeps_original_bound_wording(tmp_path):
+    from test_corporate_mapping_classification import complete_slots, raw_table
+
+    section = make_section('Induk', fields=complete_slots(), tables=[raw_table()])
+    section.update(projection_complete=False, projection_reason='unprojected_induk_captions')
+    book, _ = export(tmp_path, [section])
+    book.close()
+    note = audit_slot_text(tmp_path)
+    assert note == (
+        'Slot template Induk: 27/27 terikat (25 terisi, 2 kosong); 0 belum '
+        'terikat/ditolak (termasuk identitas opsional). Semua slot template '
+        'yang ditinjau terikat; status historis PARTIAL dan bukti JSON tetap '
+        'dipertahankan. Ganti SPT sebelumnya: slot kosong, bukan jawaban Tidak.')
 def test_v10_all_emitted_reviewed_captions_leave_exact_53_portal_residuals(
         monkeypatch):
     from coretax_corporate_projection_induk import _induk_reviewed_caption_labels
@@ -283,7 +375,9 @@ def test_v10_partial_audit_names_unprojected_captions_in_saved_workbook(tmp_path
         audit.close()
 
 
-@pytest.mark.parametrize('defect', ['valid', 'missing', 'wrapper', 'option', 'visible'])
+@pytest.mark.parametrize('defect', [
+    'valid', 'missing', 'wrapper', 'option', 'visible',
+    'direct-visibility', 'inherited-visibility', 'zero-area'])
 def test_observer_upgrades_exact_accounting_method_dropdown_to_v10(
         browser, tmp_path, monkeypatch, defect):
     fixture = InactiveFixture(browser, monkeypatch)
@@ -296,13 +390,17 @@ def test_observer_upgrades_exact_accounting_method_dropdown_to_v10(
         with DetailJsonCapture(fixture.context, fixture.page, fixture.record, corpus.SCOPE, tmp_path) as capture:
             page = open_selected(fixture, capture)
             if defect not in ('valid', 'missing'):
-                markup = ('<p-dropdown id="AccountingMethod" name="AccountingMethod" style="display:block" '
+                style = ('display:none' if defect == 'visible' else
+                         'display:block;visibility:hidden' if defect == 'direct-visibility' else
+                         'display:block;width:0;height:0;padding:0;border:0;overflow:hidden'
+                         if defect == 'zero-area' else 'display:block')
+                markup = (f'<p-dropdown id="AccountingMethod" name="AccountingMethod" style="{style}" '
                           'optionlabel="' + ('Wrong' if defect == 'option' else 'CodeDescription') +
                           '" optionvalue="Code"><span>SYNTHETIC</span></p-dropdown>')
                 if defect == 'wrapper':
                     markup = '<ui-dropdown>' + markup + '</ui-dropdown>'
-                if defect == 'visible':
-                    markup = markup.replace('display:block', 'display:none')
+                elif defect == 'inherited-visibility':
+                    markup = '<div style="visibility:hidden">' + markup + '</div>'
                 page.evaluate('markup => document.querySelector("rshshr-citr-main-form")'
                               '.insertAdjacentHTML("beforeend", markup)', markup)
             elif defect == 'valid':
@@ -322,3 +420,79 @@ def test_observer_upgrades_exact_accounting_method_dropdown_to_v10(
                 assert 'AccountingMethod' not in proof['controls']
     finally:
         fixture.close()
+
+
+@pytest.mark.parametrize(('model', 'replacement'), [
+    ('NORMAL', 'absent'), ('AMENDMENT', 'visible')])
+def test_v10_exported_badan_workbook_consolidates_into_kkp(
+        tmp_path, monkeypatch, model, replacement):
+    from test_sedotan_kkp import _template
+    from spt_desktop.sedotan_kkp import merge_sedotan
+    from spt_desktop.sedotan_kkp_projection import source_layout_matches
+
+    packets, record, forms = caption_amendment(
+        monkeypatch, model=model, replacement=replacement,
+        changes={'NetIncomeBeforeTax': corpus.Number('2345678'),
+                 'FiscalNetIncomeAfterTax': corpus.Number('2345678'),
+                 'TaxableIncome': corpus.Number('2345000'),
+                 'IncomeTaxInAYear': corpus.Number('123456')})
+    _, section, _ = decode(packets, record, forms)
+    record.update(capture_complete=True, sections=[section])
+    run = {'npwp': corpus.NPWP, 'year': 2025, 'year_basis': 'period',
+           'inventory_complete': True, 'complete': True, 'errors': [],
+           'records': [record]}
+    scope = tmp_path / f'{corpus.NPWP} - Synthetic WP' / '2025'
+    coretax.save_output(run, scope)
+    name, = [n for n in run['output_files'] if n != 'resume.xlsx']
+    source = load_workbook(scope / name)
+    try:
+        assert source_layout_matches(source, 'PPh Badan', corpus.NPWP)
+        assert source['Induk']['A6'].value == '1. NPWP'
+        assert source['Induk']['B6'].value == corpus.NPWP
+        assert source['Induk']['A7'].value == '2. Nama'
+        assert source['Induk']['B7'].value == 'SYNTHETIC COMPANY'
+        assert source['Induk']['A17'].value == (
+            'Penghasilan Neto Fiskal sebelum Fasilitas Pajak')
+        assert source['Induk']['B17'].value == 2345678
+        assert source['Induk']['A27'].value == 'PPh yang Kurang/Lebih Bayar'
+        assert source['Induk']['B27'].value == -2000
+    finally:
+        source.close()
+    template, output = tmp_path / 'template.xlsx', tmp_path / 'merged.xlsx'
+    _template(template)
+    merge_sedotan(scope, template, output)
+    merged = load_workbook(output)
+    try:
+        badan = merged['Badan']
+        assert badan['D17'].value == 2345678
+        assert badan['D18'].value == 2345678
+        assert badan['D19'].value == 123456
+        assert badan['D20'].value == 2345
+        assert badan['D21'].value == 3456
+        assert badan['D22'].value == 4567
+        assert badan['D23'].value == 0
+        assert badan['D24'].value == -2000
+        assert (merged['Induk']['C4'].value, merged['Induk']['E4'].value) == (
+            'SYNTHETIC COMPANY', corpus.NPWP)
+    finally:
+        merged.close()
+    wrong = load_workbook(scope / name)
+    try:
+        wrong['Induk']['B6'] = '0000000000000002'
+        wrong.save(scope / name)
+    finally:
+        wrong.close()
+    check = load_workbook(scope / name)
+    try:
+        assert not source_layout_matches(check, 'PPh Badan', corpus.NPWP)
+    finally:
+        check.close()
+    refused = tmp_path / 'refused.xlsx'
+    merge_sedotan(scope, template, refused)
+    result = load_workbook(refused)
+    try:
+        assert result['Badan']['D17'].value is None
+        assert result['Sumber']['B40'].value is None
+        assert result['Induk']['C4'].value is None
+    finally:
+        result.close()
