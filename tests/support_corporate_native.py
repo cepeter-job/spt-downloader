@@ -164,14 +164,14 @@ def record_direct_probe(fixture, request):
 def observe_direct_refusal(observer, fixture, page, capture, asset, defect):
     import pytest
 
-    from coretax_json import JsonSafetyError
+    import coretax_json
 
     def observe():
         return observer.observe_forms(page, fixture.record, corpus.SCOPE, capture,
             approved_digest=fixture.pins[asset], max_pages=1 if defect == 'page-cap' else 1000)
 
     if defect in ('changed-total', 'changed-total-bad-shape'):
-        with pytest.raises(JsonSafetyError, match='total changed'):
+        with pytest.raises(coretax_json.JsonSafetyError, match='total changed'):
             observe()
         return False
     assert observe() is None
