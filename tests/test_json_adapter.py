@@ -515,6 +515,29 @@ def test_ambiguous_nonfinite_or_secret_source_is_rejected_without_echoing_source
     assert 'SYNTHETIC_DO_NOT_ECHO' not in str(error.value)
 
 
+@pytest.mark.parametrize('text', [
+    '[Catatan]', '{bukan json', '"kutipan', '{ "bukan_json": }',
+])
+def test_plain_text_with_json_delimiters_does_not_fail_corporate_privacy(text):
+    form = current_form()
+    form['MainFormData']['Name'] = text
+    eligible(adapt([primary(form)]))
+
+
+@pytest.mark.parametrize('text', [
+    '{not json "password": "SYNTHETIC_DO_NOT_ECHO"}',
+    '{"token": "SYNTHETIC_DO_NOT_ECHO", broken}',
+    '{not json \\"password\\": \\"SYNTHETIC_DO_NOT_ECHO\\"}',
+    '{"\\u0070assword": "SYNTHETIC_DO_NOT_ECHO", broken}',
+])
+def test_secret_property_in_malformed_embedded_text_is_rejected_without_echo(text):
+    form = current_form()
+    form['MainFormData']['Name'] = text
+    with pytest.raises(native.JsonSafetyError) as error:
+        adapt([primary(form)])
+    assert 'SYNTHETIC_DO_NOT_ECHO' not in str(error.value)
+
+
 def test_selected_record_conflicting_native_and_canonical_identity_fails_closed():
     record = selected_record()
     record['source_fields']['AggregateIdentifier'] = FOREIGN_ID

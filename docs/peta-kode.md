@@ -151,8 +151,9 @@ L7, see the [historical projection limits and evidence](superpowers/reports/2026
 
 The shared JSON base policy is in [json_policy](../spt_desktop/json_policy.py):
 the duplicate-key rejection loop does not change each consumer's rejection
-type or message. The key list and common secret-text patterns have one source;
-Accounting still uses a narrower key-rejection scope.
+type or message. The key list, common secret-text patterns and recursive
+embedded-text secret scanner have one source; Accounting still uses a narrower
+key-rejection scope.
 [Alignment tests](../tests/test_shared_audit_contracts.py) keep the separately
 reviewed diagnostic list and cross-module display vocabulary.
 

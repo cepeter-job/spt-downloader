@@ -12,11 +12,16 @@ from decimal import Decimal, InvalidOperation
 from urllib.parse import urlparse
 
 from spt_desktop.json_policy import (
-    SECRET_KEYS as _CIT_SECRET_KEYS, SECRET_TEXT as _CIT_SECRET_TEXT, strict_object_pairs,
+    SECRET_KEYS, SECRET_TEXT, contains_secret, secret_key, strict_object_pairs,
 )
 from coretax_build_pins import load_build_pins, resolve_role_url
 from coretax_detail_source import validate_detail_source as validate_detail_source
 from coretax_portal_request import CORETAX_ORIGIN as ORIGIN, trusted_origin as _portal_trusted_origin
+
+_CIT_SECRET_KEYS = SECRET_KEYS
+_CIT_SECRET_TEXT = SECRET_TEXT
+_contains_secret = contains_secret
+_shared_secret_key = secret_key
 
 PPH21_REFERENCE_URL = (ORIGIN + '/referencedata/api/currentreferencedata/id-ID/'
                        'EBUPOT_TAX_CERTIFICATE,COUNTRY_CODE,EBUPOT_STATUS')
@@ -789,28 +794,12 @@ def _corporate_json(raw):
 
 
 def _corporate_secret_key(value):
-    return re.sub(r'[^a-z0-9]', '', value.casefold()) in _CIT_SECRET_KEYS
+    return _shared_secret_key(value)
 
 
 def _corporate_privacy(value, depth=0):
-    if depth > 64:
-        raise JsonSafetyError('Corporate source privacy nesting exceeds its budget')
-    if isinstance(value, dict):
-        for key, item in value.items():
-            if not isinstance(key, str) or _corporate_secret_key(key):
-                raise JsonSafetyError('Corporate source contains prohibited secret metadata')
-            _corporate_privacy(item, depth + 1)
-    elif isinstance(value, list):
-        for item in value:
-            _corporate_privacy(item, depth + 1)
-    elif isinstance(value, str):
-        if _CIT_SECRET_TEXT.search(value):
-            raise JsonSafetyError('Corporate source contains prohibited secret text')
-        text = value.lstrip()
-        if text.startswith(('{', '[', '"')):
-            decoded = _corporate_json(text)
-            if decoded != value:
-                _corporate_privacy(decoded, depth + 1)
+    if _contains_secret(value, _corporate_json):
+        raise JsonSafetyError('Corporate source contains prohibited secret metadata')
 
 
 def _corporate_url(value):

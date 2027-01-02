@@ -339,6 +339,61 @@ def test_secret_bearing_outer_or_embedded_json_is_rejected_whole_not_redacted(tm
     assert not any(p.suffix == '.json' and p.name != 'manifest.json' for p in files)
 
 
+@pytest.mark.parametrize('text', [
+    '[Catatan]', '{bukan json', '"kutipan', '{ "bukan_json": }',
+])
+def test_plain_text_with_json_delimiters_is_captured_without_false_privacy_refusal(tmp_path, text):
+    module = capture_module()
+    context = Context()
+    page = Page(context, DETAIL_URL)
+    raw = json.dumps({'Payload': {'CurrentFormData': text}}).encode('utf-8')
+    with new_capture(module, context, page, tmp_path) as capture:
+        exchange(context, page, raw=raw)
+        capture.bind_detail_page(page)
+        result = capture.drain()
+        assert result['complete'] is True
+        saved = stored(tmp_path, result)
+        assert saved['counts']['accepted'] == 1
+        assert (tmp_path / saved['responses'][0]['relative_path']).read_bytes() == raw
+
+
+@pytest.mark.parametrize('text', [
+    '{not json "password": "fixture-sensitive-marker"}',
+    '{"token": "fixture-sensitive-marker", broken}',
+    '{not json \\"password\\": \\"fixture-sensitive-marker\\"}',
+    '{"\\u0070assword": "fixture-sensitive-marker", broken}',
+])
+def test_secret_property_in_malformed_embedded_text_is_still_rejected(tmp_path, text):
+    module = capture_module()
+    context = Context()
+    page = Page(context, DETAIL_URL)
+    raw = json.dumps({'Payload': {'CurrentFormData': text}}).encode('utf-8')
+    with new_capture(module, context, page, tmp_path) as capture:
+        exchange(context, page, raw=raw)
+        capture.bind_detail_page(page)
+        result = capture.drain()
+        assert not result['responses'] and 'secret-body' in result['reasons']
+        assert result['complete'] is False
+    files = [p for p in tmp_path.rglob('*') if p.is_file()]
+    assert files and all(b'fixture-sensitive-marker' not in p.read_bytes() for p in files)
+
+
+def test_deeply_nested_json_is_inspected_without_depth_refusal(tmp_path):
+    module = capture_module()
+    context = Context()
+    page = Page(context, DETAIL_URL)
+    nested = 0
+    for _ in range(70):
+        nested = [nested]
+    raw = json.dumps({'Payload': nested}).encode('utf-8')
+    with new_capture(module, context, page, tmp_path) as capture:
+        exchange(context, page, raw=raw)
+        capture.bind_detail_page(page)
+        result = capture.drain()
+        assert result['complete'] is True
+        assert stored(tmp_path, result)['counts']['accepted'] == 1
+
+
 def test_sensitive_request_body_is_not_persisted_as_context(tmp_path):
     module = capture_module()
     context = Context()
