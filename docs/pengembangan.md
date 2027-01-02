@@ -42,7 +42,7 @@ repository/
     desktop_preferences.py          Shared desktop defaults, loading, and saving
     controller.py, worker.py        Job lifecycle and owned worker dispatch
     faktur_checkpoint.py            Feature and role naming for desktop code
-    runtime.py, diagnostics.py       Worker resource allowlist and diagnostic mirror
+    worker_resources.py              Worker resource allowlist shared with diagnostics
   resources/ui/id-ID.xml             Desktop presentation copy compiled into the EXE
   resources/ui/themes/              Developer QSS themes compiled into the EXE
   tests/

@@ -12,6 +12,8 @@ from test_diagnostics import records
 from test_mpn import scope_run
 from test_mpn_capture_protocol import SyntheticUI
 
+from support_corporate_native import stub_corporate_identity
+
 
 def _build_gate_page(observed, measurable=None):
     """Fake page: the build-hash call sees ``observed``, re-measurement sees
@@ -67,15 +69,10 @@ def test_corporate_unsupported_stage_keeps_whole_record_fallback(monkeypatch, tm
 ])
 def test_corporate_build_gate_never_admits_missing_or_mismatched_digests(
         monkeypatch, tmp_path, observed, approved, expected):
-    import coretax_browser
     import coretax_corporate
-    import coretax_json
     from spt_desktop import diagnostics
 
-    monkeypatch.setattr(coretax_browser, 'verify_detail_url', lambda *a: None)
-    monkeypatch.setattr(coretax_browser, 'list_taxpayer_id', lambda url: 'SYNTHETIC-ID')
-    monkeypatch.setattr(coretax_json, '_corporate_selected', lambda *a: {})
-    monkeypatch.setattr(coretax_json, '_check_corporate_route', lambda *a: None)
+    stub_corporate_identity(monkeypatch)
     monkeypatch.setattr(coretax_corporate, '_tabs',
                         lambda page: (object(), SimpleNamespace(count=lambda: 0)))
     page = _build_gate_page(observed)
@@ -179,15 +176,10 @@ def test_corporate_build_mismatch_names_admission_and_lets_structure_decide(
     tripwire: the drift is reported as ``build.contract_drift`` and the
     structural probe below decides admission.
     """
-    import coretax_browser
     import coretax_corporate
-    import coretax_json
     from spt_desktop import diagnostics
 
-    monkeypatch.setattr(coretax_browser, 'verify_detail_url', lambda *a: None)
-    monkeypatch.setattr(coretax_browser, 'list_taxpayer_id', lambda url: 'SYNTHETIC-ID')
-    monkeypatch.setattr(coretax_json, '_corporate_selected', lambda *a: {})
-    monkeypatch.setattr(coretax_json, '_check_corporate_route', lambda *a: None)
+    stub_corporate_identity(monkeypatch)
     monkeypatch.setattr(coretax_corporate, '_tabs',
                         lambda page: (object(), SimpleNamespace(count=lambda: 0)))
     page = _build_gate_page(observed)
@@ -331,32 +323,28 @@ def test_failure_stage_schema_refuses_arbitrary_private_values(monkeypatch, tmp_
     assert secret not in json.dumps(rows)
 
 
+class _ObserverTab:
+    def __init__(self, name, disabled):
+        self.name, self.disabled = name, disabled
+
+    def evaluate(self, expression, arg=None, *, timeout=None):
+        return self.disabled
+
+    def inner_text(self):
+        return self.name
+
+
 def test_corporate_disabled_panel_binds_inert_path_without_inspection(monkeypatch):
-    import coretax_browser
     import coretax_corporate
-    import coretax_json
 
-    monkeypatch.setattr(coretax_browser, 'verify_detail_url', lambda *a: None)
-    monkeypatch.setattr(coretax_browser, 'list_taxpayer_id', lambda url: 'SYNTHETIC-ID')
-    monkeypatch.setattr(coretax_json, '_corporate_selected', lambda *a: {})
-    monkeypatch.setattr(coretax_json, '_check_corporate_route', lambda *a: None)
+    stub_corporate_identity(monkeypatch)
 
-    class Tab:
-        def __init__(self, name, disabled):
-            self.name, self.disabled = name, disabled
-
-        def evaluate(self, expression, arg=None, *, timeout=None):
-            return self.disabled
-
-        def inner_text(self):
-            return self.name
-
-    tabs = [Tab('Induk', False), Tab('L1-D', True), Tab('L1-B', True),
-            Tab('L2', True), Tab('L3', True), Tab('L4', True), Tab('L6', True),
-            Tab('L7', True), Tab('L8', True), Tab('L9', True),
-            Tab('L10-A', True), Tab('L10-B', True), Tab('L10-C', True),
-            Tab('L10-D', True), Tab('L11-A', True), Tab('L11-B', True),
-            Tab('L11-C', True)]
+    tabs = [_ObserverTab('Induk', False), _ObserverTab('L1-D', True), _ObserverTab('L1-B', True),
+            _ObserverTab('L2', True), _ObserverTab('L3', True), _ObserverTab('L4', True), _ObserverTab('L6', True),
+            _ObserverTab('L7', True), _ObserverTab('L8', True), _ObserverTab('L9', True),
+            _ObserverTab('L10-A', True), _ObserverTab('L10-B', True), _ObserverTab('L10-C', True),
+            _ObserverTab('L10-D', True), _ObserverTab('L11-A', True), _ObserverTab('L11-B', True),
+            _ObserverTab('L11-C', True)]
 
     def fake_tabs(page):
         return object(), SimpleNamespace(count=lambda: len(tabs),
@@ -498,26 +486,11 @@ def test_corporate_tab_read_retry_honors_stop(monkeypatch):
 
 
 def _observe_with_tabs(monkeypatch, tabs, captions):
-    import coretax_browser
     import coretax_corporate
-    import coretax_json
 
-    monkeypatch.setattr(coretax_browser, 'verify_detail_url', lambda *a: None)
-    monkeypatch.setattr(coretax_browser, 'list_taxpayer_id', lambda url: 'SYNTHETIC-ID')
-    monkeypatch.setattr(coretax_json, '_corporate_selected', lambda *a: {})
-    monkeypatch.setattr(coretax_json, '_check_corporate_route', lambda *a: None)
+    stub_corporate_identity(monkeypatch)
 
-    class Tab:
-        def __init__(self, name, disabled):
-            self.name, self.disabled = name, disabled
-
-        def evaluate(self, expression, arg=None, *, timeout=None):
-            return self.disabled
-
-        def inner_text(self):
-            return self.name
-
-    fake = [Tab(name, dis) for name, dis in zip(captions, tabs)]
+    fake = [_ObserverTab(name, dis) for name, dis in zip(captions, tabs)]
 
     def fake_tabs(page):
         return object(), SimpleNamespace(count=lambda: len(fake),
@@ -645,33 +618,18 @@ def test_pinned_corporate_build_accepts_reviewed_fifteen_tab_inventory(monkeypat
 
 
 def test_corporate_observe_timing_records_stage_bounds_only(monkeypatch, tmp_path):
-    import coretax_browser
     import coretax_corporate
-    import coretax_json
     from spt_desktop import diagnostics
     from test_diagnostics import records
 
-    monkeypatch.setattr(coretax_browser, 'verify_detail_url', lambda *a: None)
-    monkeypatch.setattr(coretax_browser, 'list_taxpayer_id', lambda url: 'SYNTHETIC-ID')
-    monkeypatch.setattr(coretax_json, '_corporate_selected', lambda *a: {})
-    monkeypatch.setattr(coretax_json, '_check_corporate_route', lambda *a: None)
+    stub_corporate_identity(monkeypatch)
 
-    class Tab:
-        def __init__(self, name, disabled):
-            self.name, self.disabled = name, disabled
-
-        def evaluate(self, expression, arg=None, *, timeout=None):
-            return self.disabled
-
-        def inner_text(self):
-            return self.name
-
-    fake = [Tab('Induk', False), Tab('L1-D', True), Tab('L1-B', True),
-            Tab('L2', True), Tab('L3', True), Tab('L4', True), Tab('L6', True),
-            Tab('L7', True), Tab('L8', True), Tab('L9', True),
-            Tab('L10-A', True), Tab('L10-B', True), Tab('L10-C', True),
-            Tab('L10-D', True), Tab('L11-A', True), Tab('L11-B', True),
-            Tab('L11-C', True)]
+    fake = [_ObserverTab('Induk', False), _ObserverTab('L1-D', True), _ObserverTab('L1-B', True),
+            _ObserverTab('L2', True), _ObserverTab('L3', True), _ObserverTab('L4', True), _ObserverTab('L6', True),
+            _ObserverTab('L7', True), _ObserverTab('L8', True), _ObserverTab('L9', True),
+            _ObserverTab('L10-A', True), _ObserverTab('L10-B', True), _ObserverTab('L10-C', True),
+            _ObserverTab('L10-D', True), _ObserverTab('L11-A', True), _ObserverTab('L11-B', True),
+            _ObserverTab('L11-C', True)]
 
     def fake_tabs(page):
         return object(), SimpleNamespace(count=lambda: len(fake),
@@ -760,26 +718,11 @@ def test_corporate_observe_timing_closes_slow_l3_refusal(monkeypatch, tmp_path):
 
 
 def _observe_with_capture(monkeypatch, tmp_path, *, missing_tab=None):
-    import coretax_browser
     import coretax_corporate
-    import coretax_json
     from spt_desktop import diagnostics
     from test_diagnostics import records
 
-    monkeypatch.setattr(coretax_browser, 'verify_detail_url', lambda *a: None)
-    monkeypatch.setattr(coretax_browser, 'list_taxpayer_id', lambda url: 'SYNTHETIC-ID')
-    monkeypatch.setattr(coretax_json, '_corporate_selected', lambda *a: {})
-    monkeypatch.setattr(coretax_json, '_check_corporate_route', lambda *a: None)
-
-    class Tab:
-        def __init__(self, name, disabled):
-            self.name, self.disabled = name, disabled
-
-        def evaluate(self, expression, arg=None, *, timeout=None):
-            return self.disabled
-
-        def inner_text(self):
-            return self.name
+    stub_corporate_identity(monkeypatch)
 
     captions = ['Induk', 'L1-D', 'L2', 'L3', 'L4', 'L6', 'L7', 'L9',
                 'L10-A', 'L10-B', 'L10-C', 'L10-D', 'L11-A', 'L11-B', 'L11-C']
@@ -788,7 +731,7 @@ def _observe_with_capture(monkeypatch, tmp_path, *, missing_tab=None):
 
     def fake_tabs(page):
         return object(), SimpleNamespace(count=lambda: len(present),
-                                         nth=lambda i: Tab(present[i], True))
+                                         nth=lambda i: _ObserverTab(present[i], True))
 
     monkeypatch.setattr(coretax_corporate, '_tabs', fake_tabs)
     page = _build_gate_page('c' * 64)

@@ -739,45 +739,10 @@ def test_l10a_final_contract_preserves_whole_return_dispatch(monkeypatch, mode, 
     assert browser_api._corporate_contract_complete(forms=forms, decoded=result)
     assert not adapter.has_audit_dump_tables(result['sections'], provenance=result['provenance'])
 
-    record = selected()
-    held_url = corpus.held_detail_url(record)
-    page = corpus.HeldDetailPage(held_url)
+    from support_corporate_native import assert_projection_dispatch_refusal
 
-    class Capture:
-        def request_observations(self):
-            return []
-
-        def drain(self, **kwargs):
-            return {'complete': True, 'reasons': [], 'detail_url': held_url}
-
-        def iter_bodies(self, **kwargs):
-            return iter(())
-
-    dom_calls, events = [], []
-    sentinel = {'name': 'DOM SENTINEL'}
-
-    def dom(*args, **kwargs):
-        dom_calls.append(True)
-        return {'sections': [sentinel], 'capture_complete': True, 'attachments': [], 'errors': []}
-
-    def unexpected_financial(*args, **kwargs):
-        pytest.fail('Incomplete L10-A reached native publication')
-
-    monkeypatch.setattr(browser_api, 'observe_corporate_forms', lambda *args, **kwargs: forms)
-    monkeypatch.setattr(adapter, 'adapt_corporate_detail', lambda *args, **kwargs: result)
-    monkeypatch.setattr(browser_api, 'capture_detail', dom)
-    monkeypatch.setattr(browser_api, 'capture_financial_detail', unexpected_financial)
-    monkeypatch.setattr(browser_api.diagnostics, 'record', lambda event, **kwargs: events.append((event, kwargs)))
-    actual = browser_api._hybrid_detail(page, record, corpus.SCOPE, None, Capture(), 1, None,
-                                        detail_source=mode)
-    audit = actual['detail_source']
-    assert audit['used'] == used and audit['coverage']['complete'] is True
-    assert audit['projection']['complete'] is False
-    assert dom_calls == ([True] if mode == 'json-first' else [])
-    assert actual['sections'] == ([sentinel] if mode == 'json-first' else [])
-    assert actual['capture_complete'] is (mode == 'json-first')
-    assert any(event == 'detail.source' and data.get('source_reason') == 'projection_incomplete'
-               for event, data in events)
+    assert_projection_dispatch_refusal(
+        monkeypatch, browser_api, adapter, selected(), forms, result, mode, used, form_name='L10-A')
 
 
 def test_l10a_contract_preserves_duplicate_rows_and_original_sequence_selection():

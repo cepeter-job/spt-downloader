@@ -207,12 +207,6 @@ def test_l10c_history_success_emits_no_gate(tmp_path, monkeypatch, reviewed_cont
     builds = dict(projection.L10C_CONTROL_BUILDS if reviewed_controls else projection.L10C_BUILD_DIGESTS)
     monkeypatch.setattr(observer, '_current_pins', lambda: (tuple(builds), builds))
 
-    class Node:
-        def __init__(self, selector=''): self.selector = selector
-        def locator(self, selector): return Node(selector)
-        def count(self): return 2 if self.selector.startswith('p-radiobutton') else 1
-        def evaluate(self, script):
-            return {'headers': list(l10c_slice.L10C_HEADERS), 'footer_spans': []}
 
     class Page:
         url = ROUTE
@@ -231,7 +225,7 @@ def test_l10c_history_success_emits_no_gate(tmp_path, monkeypatch, reviewed_cont
                     for endpoint, sequence in ((COUNTRY, 2), (TRANSACTION, 3))]
 
     with diagnostics.session(tmp_path, 'worker') as log:
-        result = inspect(Page(), Node(), Node(), Node(), Capture(), None)
+        result = inspect(Page(), _ControlNode(), _ControlNode(), _ControlNode(), Capture(), None)
         assert log.flush()
     assert result is not None and result['kind'] == (l10c_slice.L10C_CONTROL_KIND if reviewed_controls else 'corporate-l10c-v1')
     rows = [json.loads(line) for f in sorted((tmp_path / 'logs').glob('diag-*.jsonl'))
@@ -349,12 +343,6 @@ def test_l10c_history_routes_real_bind_reason_to_jsonl(tmp_path):
     inspect = getattr(observer, '_observe_l10c_projection', None)
     assert callable(inspect)
 
-    class Node:
-        def __init__(self, selector=''): self.selector = selector
-        def locator(self, selector): return Node(selector)
-        def count(self): return 2 if self.selector.startswith('p-radiobutton') else 1
-        def evaluate(self, script):
-            return {'headers': list(l10c_slice.L10C_HEADERS), 'footer_spans': []}
 
     class Page:
         url = ROUTE
@@ -372,7 +360,7 @@ def test_l10c_history_routes_real_bind_reason_to_jsonl(tmp_path):
         def request_observations(self): return []
 
     with diagnostics.session(tmp_path, 'worker') as log:
-        result = inspect(Page(), Node(), Node(), Node(), Capture(), None)
+        result = inspect(Page(), _ControlNode(), _ControlNode(), _ControlNode(), Capture(), None)
         assert log.flush()
     assert result is None
     rows = [json.loads(line) for f in sorted((tmp_path / 'logs').glob('diag-*.jsonl'))
@@ -529,3 +517,11 @@ def test_l10c_empty_body_retains_exact_source_presence(consumer_contract, state)
     assert section['tables'][0]['rows'] == section['tables'][0]['footer'] == []
     entry['type'] = 'null' if state == 'missing' else 'missing'
     assert not driver._reviewed_corporate_field_contracts_complete(forms=forms, decoded=result)
+
+
+class _ControlNode:
+    def __init__(self, selector=''): self.selector = selector
+    def locator(self, selector): return _ControlNode(selector)
+    def count(self): return 2 if self.selector.startswith('p-radiobutton') else 1
+    def evaluate(self, script):
+        return {'headers': list(l10c_slice.L10C_HEADERS), 'footer_spans': []}

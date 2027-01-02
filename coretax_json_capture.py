@@ -2140,6 +2140,27 @@ class _RequestEventsMixin:
             diagnostics.record('json.request_failed', level='WARNING',
                                failed_endpoint_role=self._failed_endpoint_role(endpoint))
 
+def _packet_context(descriptor, *, clock, lifetime, providers, l8_lifetime,
+                    l7_lifetime, l10b_lifetime, l10c_lifetime, l10d_lifetime):
+    context = dict(descriptor)
+    if clock is not None:
+        context['clock_interval'] = dict(clock)
+    if lifetime is not None:
+        context['component_lifetime'] = dict(lifetime)
+    if providers is not None:
+        context['corporate_reference_providers'] = deepcopy(providers)
+    for key, value in (
+        ('corporate_l8_lifetime', l8_lifetime),
+        ('corporate_l7_lifetime', l7_lifetime),
+        ('corporate_l10b_lifetime', l10b_lifetime),
+        ('corporate_l10c_lifetime', l10c_lifetime),
+        ('corporate_l10d_lifetime', l10d_lifetime),
+    ):
+        if value is not None:
+            context[key] = dict(value)
+    return context
+
+
 class _CaptureCustodyMixin:
     """Cohesive DetailJsonCapture behavior; no instance state of its own."""
 
@@ -2213,23 +2234,10 @@ class _CaptureCustodyMixin:
                 if _has_secret(payload):
                     raise JsonSafetyError('Private response no longer meets privacy policy')
                 self._cancel(check_cancel)
-                context = dict(descriptor)
-                if clock is not None:
-                    context['clock_interval'] = dict(clock)
-                if lifetime is not None:
-                    context['component_lifetime'] = dict(lifetime)
-                if providers is not None:
-                    context['corporate_reference_providers'] = deepcopy(providers)
-                if l8_lifetime is not None:
-                    context['corporate_l8_lifetime'] = dict(l8_lifetime)
-                if l7_lifetime is not None:
-                    context['corporate_l7_lifetime'] = dict(l7_lifetime)
-                if l10b_lifetime is not None:
-                    context['corporate_l10b_lifetime'] = dict(l10b_lifetime)
-                if l10c_lifetime is not None:
-                    context['corporate_l10c_lifetime'] = dict(l10c_lifetime)
-                if l10d_lifetime is not None:
-                    context['corporate_l10d_lifetime'] = dict(l10d_lifetime)
+                context = _packet_context(
+                    descriptor, clock=clock, lifetime=lifetime, providers=providers,
+                    l8_lifetime=l8_lifetime, l7_lifetime=l7_lifetime, l10b_lifetime=l10b_lifetime,
+                    l10c_lifetime=l10c_lifetime, l10d_lifetime=l10d_lifetime)
                 yield {'body': raw, 'payload': payload, 'context': context}
                 del raw, payload
         except (OSError, ValueError, KeyError, TypeError):
@@ -4658,23 +4666,10 @@ def checkpoint_bodies(folder, capture, record, scope, *, published=False,
                 payload = _json(body)
                 if _has_secret(payload):
                     raise JsonSafetyError('Private checkpoint no longer meets privacy policy')
-                context = dict(descriptor)
-                if clock is not None:
-                    context['clock_interval'] = dict(clock)
-                if lifetime is not None:
-                    context['component_lifetime'] = dict(lifetime)
-                if providers is not None:
-                    context['corporate_reference_providers'] = deepcopy(providers)
-                if l8_lifetime is not None:
-                    context['corporate_l8_lifetime'] = dict(l8_lifetime)
-                if l7_lifetime is not None:
-                    context['corporate_l7_lifetime'] = dict(l7_lifetime)
-                if l10b_lifetime is not None:
-                    context['corporate_l10b_lifetime'] = dict(l10b_lifetime)
-                if l10c_lifetime is not None:
-                    context['corporate_l10c_lifetime'] = dict(l10c_lifetime)
-                if l10d_lifetime is not None:
-                    context['corporate_l10d_lifetime'] = dict(l10d_lifetime)
+                context = _packet_context(
+                    descriptor, clock=clock, lifetime=lifetime, providers=providers,
+                    l8_lifetime=l8_lifetime, l7_lifetime=l7_lifetime, l10b_lifetime=l10b_lifetime,
+                    l10c_lifetime=l10c_lifetime, l10d_lifetime=l10d_lifetime)
                 packets.append({'body': body, 'payload': payload, 'context': context})
             receipt = (providers or {}).get('l10a_acquisition')
             if receipt:

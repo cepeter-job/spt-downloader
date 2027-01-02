@@ -3,9 +3,7 @@ from copy import deepcopy
 import json
 
 import pytest
-from openpyxl import load_workbook
 
-import coretax
 import coretax_browser as driver
 import coretax_corporate_projection as projection
 import coretax_corporate_projection_induk as induk_slice
@@ -190,15 +188,9 @@ def test_workbook_renders_description_without_prefix_and_preserves_final_amounts
     if live_validity:
         forms[0]['projection']['kind'] = projection.INDUK_LIVE_KIND
     _, section, _ = decode(raw, record, forms)
-    record.update(capture_complete=True, sections=[section])
-    run = {'npwp': corpus.NPWP, 'year': 2025, 'year_basis': 'period', 'inventory_complete': True,
-           'complete': True, 'errors': [], 'records': [record]}
-    before = deepcopy(section)
-    coretax.save_output(run, tmp_path)
-    coretax.verify_outputs(run, tmp_path)
-    assert section == before
-    name, = [n for n in run['output_files'] if n != 'resume.xlsx']
-    book = load_workbook(tmp_path / name)
+    from support_corporate_native import verified_projection_workbook
+
+    run, book = verified_projection_workbook(tmp_path, record, section)
     try:
         rows = {row[0].value: row[1] for row in book['Induk'].iter_rows() if row[0].value}
         assert rows['Tarif Pajak *'].value == 'SYNTHETIC FACILITY'

@@ -36,7 +36,7 @@ This section describes module responsibilities; the following sections set their
 | `scripts/ci_route.py`, `ci_tests.py`, `ci_artifact.py` | CI routing, test-coverage evidence per runner/shard, and distribution artifact content/hash checks. |
 | `build_desktop.py` | Thin GUI package, `uv` bundle, resource allowlist, and built-executable checks. |
 
-The GUI uses PySide6 Qt Widgets and does not import Playwright or openpyxl into its process. The worker installs dependencies in an isolated runtime. `WORKER_FILES` is an explicit allowlist; new worker modules must be added there along with their contract tests. Do not replace it with recursive directory copying, because a checkout may sit alongside profiles, results, or local environments.
+The GUI uses PySide6 Qt Widgets and does not import Playwright or openpyxl into its process. The worker installs dependencies in an isolated runtime. `spt_desktop.worker_resources.WORKER_FILES` is the explicit allowlist shared by packaging, runtime and diagnostics. Add worker modules there along with their contract tests. Do not replace it with recursive directory copying, because a checkout may sit alongside profiles, results, or local environments.
 
 ## Coretax KKP Generator
 

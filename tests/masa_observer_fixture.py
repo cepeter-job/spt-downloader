@@ -4,6 +4,8 @@ import json
 from coretax_json import ORIGIN
 from masa_json_fixtures import FOREIGN, RECORD, TAXPAYER, selected
 
+from support_browser_protocol import serve_masa_page_or_vendor
+
 MAIN = ORIGIN + '/returnsheets/id-ID/main.cc3b47ac53bd3440.js'
 ASSETS = {
     'PPN': ORIGIN + '/returnsheets/id-ID/640.3eca1ab07c0e475b.js',
@@ -44,14 +46,9 @@ class Fixture:
 
     def route(self, route):
         request = route.request
-        if request.url == self.record['list_url']:
-            route.fulfill(content_type='text/html', body='<link rel="icon" href="data:,">')
-        elif request.url == FRAME:
-            route.fulfill(content_type='text/html', body=self.document())
-        elif request.url == VENDOR and self.vendor is not None:
-            self.vendor_requests.append(request.method)
-            route.fulfill(content_type='application/javascript', body=self.vendor)
-        elif request.url in (MAIN, ASSETS[self.tax]):
+        if serve_masa_page_or_vendor(self, route, frame=FRAME, vendor=VENDOR):
+            return
+        if request.url in (MAIN, ASSETS[self.tax]):
             changed = self.defect == ('changed-main' if request.url == MAIN else 'changed-build')
             route.fulfill(content_type='application/javascript', body=BUILD + (b'/* changed */' if changed else b''))
         elif request.url == (ORIGIN + '/referencedata/api/currentreferencedata/id-ID/'

@@ -22,6 +22,7 @@ import time
 import uuid
 
 from .diagnostic_store import SegmentStore
+from .worker_resources import WORKER_FILES
 
 SCHEMA = 1
 LEVELS = {'DEBUG': 10, 'INFO': 20, 'WARNING': 30, 'ERROR': 40, 'OFF': 100}
@@ -111,65 +112,7 @@ _CORPORATE_FORM_NAMES = frozenset({
     'Induk', 'L1-A', 'L1-B', 'L1-D', 'L2', 'L3', 'L4', 'L6', 'L7', 'L8', 'L9',
     'L10-A', 'L10-B', 'L10-C', 'L10-D', 'L11-A', 'L11-B', 'L11-C'})
 # Only bundled, explicitly reviewed resource names; never serialize a filesystem path.
-_RUNTIME_RESOURCE_NAMES = frozenset((
-    'coretax.py', 'coretax_browser.py', 'coretax_capture_budget.py', 'coretax_exporter.py', 'coretax_json.py', 'coretax_contract_literals.py', 'coretax_inventory.py',
-    'coretax_portal_request.py', 'coretax_observer_gate.py', 'coretax_l3b_native.py', 'coretax_l9_pagination.py',
-    'coretax_resume.py',
-    'coretax_resume_layout.py', 'resources/resume_format.xlsx',
-    'coretax_run_json.py',
-    'coretax_mpn.py', 'coretax_mpn_browser.py',
-    'coretax_mpn_export.py', 'coretax_mpn_ui.py', 'coretax_mpn_period_probe.py',
-    'coretax_json_capture.py', 'coretax_corporate.py', 'coretax_pph21.py', 'resources/pph21_format.xlsx',
-    'coretax_corporate_projection.py', 'coretax_corporate_projection_base.py',
-    'coretax_corporate_projection_induk.py',
-    'coretax_corporate_projection_l10a.py', 'coretax_corporate_projection_l10b.py',
-    'coretax_corporate_projection_l10c.py', 'coretax_corporate_projection_l11a.py',
-    'coretax_corporate_projection_l11b.py', 'coretax_corporate_projection_l11c.py',
-    'coretax_corporate_projection_l1a.py', 'coretax_corporate_projection_l1d.py',
-    'coretax_corporate_projection_l2.py', 'coretax_corporate_projection_l3.py',
-    'coretax_corporate_projection_l4.py', 'coretax_corporate_projection_l6.py',
-    'coretax_corporate_projection_l7.py', 'coretax_corporate_projection_l8.py',
-    'coretax_corporate_projection_l9.py',
-    'coretax_corporate_l10d.py',
-    'coretax_pph21_json_bindings.py', 'coretax_pph21_observer.py', 'coretax_pph21_projection.py',
-    'coretax_template_cells.py', 'coretax_masa_templates.py',
-    'coretax_badan_template.py', 'resources/corporate_format.xlsx',
-    'coretax_masa_json.py', 'coretax_masa_bindings.py',
-    'coretax_masa_observer.py', 'coretax_masa_projection.py', 'coretax_unifikasi_json.py',
-    'resources/ppn_format.xlsx', 'resources/unifikasi_format.xlsx',
-    'coretax_attachments.py', 'coretax_financial_post.py', 'coretax_pdf.py', 'requirements.txt',
-    'coretax_build_pins.py', 'resources/build-pins.json',
-    'locks/runtime.txt',
-    'spt_desktop/__init__.py', 'spt_desktop/paths.py', 'spt_desktop/json_policy.py',
-    'spt_desktop/credentials.py', 'spt_desktop/windows.py',
-    'spt_desktop/events.py', 'spt_desktop/ui_state.py', 'spt_desktop/auth.py', 'spt_desktop/output.py',
-    'spt_desktop/inventory_ranking.py',
-    'spt_desktop/worker.py', 'spt_desktop/interaction.py', 'spt_desktop/output_windows.py',
-    'spt_desktop/faktur.py', 'spt_desktop/faktur_checkpoint.py', 'spt_desktop/faktur_excel.py',
-    'spt_desktop/faktur_receipt.py', 'spt_desktop/scope_coverage.py',
-    'spt_desktop/kkp_plan.py', 'spt_desktop/kkp_browser.py', 'spt_desktop/kkp_catalog.py',
-    'spt_desktop/kkp_api.py', 'spt_desktop/kkp_runtime_probe.py', 'spt_desktop/kkp_ews.py',
-    'spt_desktop/kkp_monitor.py',
-    'resources/kkp-catalog-default.json',
-    'spt_desktop/diagnostics.py', 'spt_desktop/diagnostic_store.py',
-    'spt_desktop/build_info.py', 'spt_desktop/publication_recovery.py',
-    'spt_desktop/profile_lifecycle.py', 'spt_desktop/job_pruning.py', 'spt_desktop/job_maintenance.py',
-    'spt_desktop/run_metadata.py',
-    'coretax_detail_source.py',
-    'spt_desktop/owned_process_cpu.py',
-    'coretax_transport.py',
-    'spt_desktop/event_messages.py',
-    'spt_desktop/audit_program_api.py', 'spt_desktop/audit_program_browser.py',
-    'spt_desktop/audit_program_payload.py', 'spt_desktop/audit_program.py',
-    'spt_desktop/audit_program_load.py', 'spt_desktop/audit_program_catalog.py',
-    'spt_desktop/my_cases.py',
-    'spt_desktop/sedotan_kkp.py', 'spt_desktop/sedotan_kkp_projection.py', 'spt_desktop/sedotan_kkp_badan.py',
-    'spt_desktop/sedotan_kkp_package.py', 'spt_desktop/sedotan_kkp_mpn.py', 'spt_desktop/workspace_inventory.py',
-    'spt_desktop/workspace_evidence.py',
-    'resources/sedotan_spt.xlsx', 'resources/sedotan_spt_mpn.xlsx',
-    'resources/audit-program-catalog-default.json',
-    'build-info.json', 'tools/uv.exe', 'runtime-ready.txt',
-))
+_RUNTIME_RESOURCE_NAMES = frozenset((*WORKER_FILES, 'build-info.json', 'tools/uv.exe', 'runtime-ready.txt'))
 ENUMS = {
     'kkp_ews_failure': frozenset({'response', 'download', 'workbook', 'session', 'unknown',
         'case_link', 'input', 'account', 'case_binding', 'case_inventory', 'original_filename',

@@ -3,9 +3,7 @@ from copy import deepcopy
 import json
 
 import pytest
-from openpyxl import load_workbook
 
-import coretax
 import coretax_browser as driver
 import coretax_corporate_projection as projection
 import coretax_corporate_projection_induk as induk_slice
@@ -158,15 +156,9 @@ def test_v4_checkpoint_facts_unchanged_and_v5_saved_workbook(tmp_path, monkeypat
     assert section['tables'] == earlier['tables']
     assert report['values'][:len(old_report['values'])] == old_report['values']
     assert 'dependent_sources' not in old_report
-    record.update(capture_complete=True, sections=[section])
-    run = {'npwp': corpus.NPWP, 'year': 2025, 'year_basis': 'period', 'inventory_complete': True,
-           'complete': True, 'errors': [], 'records': [record]}
-    before = deepcopy(section)
-    coretax.save_output(run, tmp_path)
-    coretax.verify_outputs(run, tmp_path)
-    assert section == before
-    name, = [n for n in run['output_files'] if n != 'resume.xlsx']
-    book = load_workbook(tmp_path / name)
+    from support_corporate_native import verified_projection_workbook
+
+    run, book = verified_projection_workbook(tmp_path, record, section)
     try:
         rows = {row[0].value: row[1] for row in book['Induk'].iter_rows() if row[0].value}
         for caption in CAPTIONS:

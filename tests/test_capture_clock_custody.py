@@ -73,9 +73,7 @@ def test_backwards_browser_clock_does_not_create_evidence(tmp_path):
         assert 'clock_interval' not in capture.drain()
 
 
-@pytest.mark.parametrize('content_type', ['application/json', 'text/plain', ''],
-                         ids=['json', 'excluded-text', 'excluded-missing-type'])
-def test_response_arriving_during_final_clock_sample_remains_partial_and_unread(tmp_path, content_type):
+def _response_at_final_clock(content_type):
     context = Context()
     page = Page(context, DETAIL_URL)
     samples, late = [], []
@@ -88,6 +86,13 @@ def test_response_arriving_during_final_clock_sample_remains_partial_and_unread(
         return {'epoch_ms': START, 'timezone': 'Asia/Jakarta'}
 
     page.evaluate = sample
+    return context, page, samples, late
+
+
+@pytest.mark.parametrize('content_type', ['application/json', 'text/plain', ''],
+                         ids=['json', 'excluded-text', 'excluded-missing-type'])
+def test_response_arriving_during_final_clock_sample_remains_partial_and_unread(tmp_path, content_type):
+    context, page, samples, late = _response_at_final_clock(content_type)
     with capture_module.DetailJsonCapture(context, page, selected(), SCOPE, tmp_path) as capture:
         initial = exchange(context, page)
         capture.bind_detail_page(page)
@@ -108,18 +113,7 @@ def test_response_arriving_during_final_clock_sample_remains_partial_and_unread(
 def test_final_clock_sample_preserves_prior_drain_timeout_counts(tmp_path, monkeypatch, content_type):
     from types import SimpleNamespace
 
-    context = Context()
-    page = Page(context, DETAIL_URL)
-    samples, late = [], []
-
-    def sample(_):
-        samples.append(True)
-        if len(samples) == 2:
-            late.append(network_exchange(context, page, raw=RAW, method='GET', url=REFERENCE_URL,
-                                         content_type=content_type))
-        return {'epoch_ms': START, 'timezone': 'Asia/Jakarta'}
-
-    page.evaluate = sample
+    context, page, samples, late = _response_at_final_clock(content_type)
     with capture_module.DetailJsonCapture(context, page, selected(), SCOPE, tmp_path) as capture:
         initial = network_exchange(context, page, raw=RAW, method='GET', url=REFERENCE_URL, finish=False)
         capture.bind_detail_page(page)

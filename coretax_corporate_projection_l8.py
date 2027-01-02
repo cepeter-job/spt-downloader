@@ -2,13 +2,13 @@
 import re
 from copy import deepcopy
 
-from coretax_contract_literals import TAXPAYER_AGGREGATE_FIELD
 import coretax_corporate_projection as _core
 from coretax_corporate_projection_base import (
     _closed_form_complete,
     _closed_form_expectation,
+    require_submitted_lifecycle,
 )
-from coretax_json import ORIGIN, _CorporateNumber, _UnsupportedMetadata
+from coretax_json import _CorporateNumber, _UnsupportedMetadata
 from coretax_masa_bindings import _evidence, _number
 
 # The compatibility core stays as _core for the late-bound
@@ -61,25 +61,16 @@ def _apply_l8(binding, section, observed_forms, *, root, payload, record, event,
             or binding.get('grids', []) or binding.get('responses', []) or binding.get('dependencies', [])
             or event.get('component_lifetime') is None or event.get('corporate_l8_lifetime') is None):
         raise _UnsupportedMetadata('unverified_corporate_l8_semantic_binding')
-    fields = record.get('source_fields', {})
-    route = ORIGIN + '/returnsheets/id-ID/corporate-income-tax-return/' + '/'.join(
-        str(value) for value in (fields.get(TAXPAYER_AGGREGATE_FIELD), record['record_id'],
-                                fields.get('TaxTypeCode'), fields.get('AggregateIdentifier'))) + '?view=true'
-    literal = record.get('meta', {}).get('Model SPT')
-    model = ('NORMAL' if literal == 'Normal' else 'AMENDMENT'
-             if isinstance(literal, str) and re.fullmatch(r'Amendment [0-9]{3}', literal) else None)
-    main = root.get('MainFormData')
-    if (proof['route'] != route or record.get('source_status') != 'SPT Dilaporkan'
-            or payload.get('ReturnSheetStatusCode') != 'SUBMITTED' or model is None
-            or payload.get('ReturnSheetModel') != model or fields.get('ReturnSheetModel') != literal
-            or 'Induk' not in [f['name'] for f in observed_forms[:observed_forms.index(binding)]]
-            or not isinstance(main, dict) or main.get('TaxRate') != 'TX03'
+    lifecycle_code = 'unverified_corporate_l8_fresh_submitted_lifecycle'
+    main, fields = require_submitted_lifecycle(
+        record, payload, root, proof, binding, observed_forms, code=lifecycle_code)
+    if (not isinstance(main, dict) or main.get('TaxRate') != 'TX03'
             or ('TaxRate' in payload and payload['TaxRate'] != main.get('TaxRate'))
             or any(key not in payload or payload[key] is not None
                    for key in ('PreviousFormData', 'LastSubmittedFormData'))
             or any(root.get(key) is not None for key in ('CalculationOfFiscalLossCompensation',
                    'L13AListOfTaxFacilityInInvestment', 'L13BListOfAdditionalGrossIncomeDeduction'))):
-        raise _UnsupportedMetadata('unverified_corporate_l8_fresh_submitted_lifecycle')
+        raise _UnsupportedMetadata(lifecycle_code)
     flags = ('IsCarriedForward', 'IsNetIncomeReduction', 'IsInvestmentOtherIncome',
              'IsGrossIncomeVocational', 'IsGrossIncomeResearch')
     # Source contract: visibility flags live on MainFormData. The outer payload

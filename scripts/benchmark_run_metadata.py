@@ -1,19 +1,21 @@
 """Hosted, synthetic-only experiment for #413; not a production cap change."""
 import argparse
 from contextlib import ExitStack
-import ctypes
-import ctypes.wintypes
 import json
 import os
 from pathlib import Path
 import platform
 import statistics
-import subprocess
 import sys
 import tempfile
 import time
 import tracemalloc
 from unittest.mock import patch
+
+from scripts.benchmark_support import (
+    _memory, _require, add_traced_metrics, benchmark_commit, benchmark_output,
+    run_size_sample, size_benchmark_main,
+)
 
 MIB = 1024 * 1024
 SIZES = (2, 16, 32, 80, 128, 256)
@@ -22,38 +24,6 @@ MODES = ('read', 'seal-resident', 'present', 'gone',
 REPETITIONS = 3
 CANDIDATE_CAP = 256 * MIB
 CHILD_TIMEOUT = 120
-
-
-def _require(condition, description):
-    if not condition:
-        raise RuntimeError(description)
-
-
-def _memory():
-    """Return current RSS and lifetime peak RSS in bytes (native OS counters)."""
-    if sys.platform == 'win32':
-        class Counters(ctypes.Structure):
-            _fields_ = [('cb', ctypes.wintypes.DWORD), ('faults', ctypes.wintypes.DWORD),
-                        *[(name, ctypes.c_size_t) for name in (
-                            'peak', 'current', 'peak_paged', 'paged',
-                            'peak_nonpaged', 'nonpaged', 'pagefile', 'peak_pagefile')]]
-
-        kernel = ctypes.WinDLL('kernel32', use_last_error=True)
-        kernel.GetCurrentProcess.restype = ctypes.wintypes.HANDLE
-        psapi = ctypes.WinDLL('psapi', use_last_error=True)
-        query = psapi.GetProcessMemoryInfo
-        query.argtypes = (ctypes.wintypes.HANDLE, ctypes.POINTER(Counters), ctypes.wintypes.DWORD)
-        query.restype = ctypes.wintypes.BOOL
-        counters = Counters()
-        counters.cb = ctypes.sizeof(counters)
-        if not query(kernel.GetCurrentProcess(), ctypes.byref(counters), counters.cb):
-            raise ctypes.WinError(ctypes.get_last_error())
-        return counters.current, counters.peak
-    if sys.platform == 'linux':
-        import resource
-        current = int(Path('/proc/self/statm').read_text(encoding='ascii').split()[1])
-        return current * os.sysconf('SC_PAGE_SIZE'), resource.getrusage(resource.RUSAGE_SELF).ru_maxrss * 1024
-    raise RuntimeError('Unsupported benchmark OS')
 
 
 def _write_fixture(path, size, complete):
@@ -201,27 +171,7 @@ def _child(args):
 
 
 def _run_sample(size, mode, traced, repetition):
-    command = [sys.executable, '-m', 'scripts.benchmark_run_metadata',
-               '--child', '--size', str(size), '--mode', mode]
-    if traced:
-        command.append('--trace')
-    row = {'size_mib': size, 'mode': mode, 'traced': traced, 'repetition': repetition}
-    try:
-        completed = subprocess.run(command, capture_output=True, text=True,
-                                   timeout=CHILD_TIMEOUT, check=False)
-        if completed.returncode:
-            row.update(status='child_failed', returncode=completed.returncode)
-        else:
-            result = json.loads(completed.stdout)
-            _require(isinstance(result, dict) and result.get('size_mib') == size
-                     and result.get('mode') == mode and result.get('traced') is traced, 'child-result')
-            row.update(result)
-    except subprocess.TimeoutExpired:
-        row.update(status='timeout')
-    except (ValueError, RuntimeError, OSError):
-        row.update(status='invalid_result')
-    print('BENCHMARK_SAMPLE ' + json.dumps(row, sort_keys=True), flush=True)
-    return row
+    return run_size_sample('scripts.benchmark_run_metadata', CHILD_TIMEOUT, size, mode, traced, repetition)
 
 
 def _summaries(rows):
@@ -240,25 +190,15 @@ def _summaries(rows):
                     summary[metric + '_max'] = max(values)
             traced = [row for row in rows if row['size_mib'] == size and row['mode'] == mode
                       and row['traced'] and row['status'] == 'ok']
-            if traced:
-                summary['python_peak_bytes_traced'] = traced[0]['python_peak_bytes']
-                summary['traced_seconds'] = traced[0]['seconds']
+            add_traced_metrics(summary, traced)
             yield summary
 
 
 def _parent(args):
-    from spt_desktop.runtime import PYTHON_PROFILES
-
-    _require(platform.python_version() == PYTHON_PROFILES['production']
-             and sys._is_gil_enabled(), 'python-profile')
-    commit = subprocess.run(['git', 'rev-parse', 'HEAD'], check=True,
-                            capture_output=True, text=True, timeout=10).stdout.strip()
-    _require(commit == os.environ['BENCHMARK_SHA'], 'commit')
+    commit = benchmark_commit()
     sizes = tuple(int(value) for value in args.sizes.split(','))
     _require(sizes and len(set(sizes)) == len(sizes) and set(sizes) <= set(SIZES), 'sizes')
-    output = args.output
-    _require(output is not None and output.resolve().is_relative_to(
-        Path(os.environ['RUNNER_TEMP']).resolve()), 'output')
+    output = benchmark_output(args.output)
     report = {'schema': 2, 'reader': 'streaming', 'commit': commit, 'run_id': os.environ['GITHUB_RUN_ID'],
               'run_attempt': os.environ['GITHUB_RUN_ATTEMPT'], 'os': sys.platform,
               'python': platform.python_version(), 'candidate_cap_bytes': CANDIDATE_CAP,
@@ -303,24 +243,7 @@ def _parent(args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--sizes', default='2,16,32,80,128,256')
-    parser.add_argument('--output', type=Path)
-    parser.add_argument('--child', action='store_true')
-    parser.add_argument('--size', type=int, choices=SIZES)
-    parser.add_argument('--mode', choices=MODES)
-    parser.add_argument('--trace', action='store_true')
-    args = parser.parse_args()
-    _require(os.environ.get('GITHUB_ACTIONS') == 'true' and 'RUNNER_TEMP' in os.environ,
-             'GitHub-hosted synthetic benchmark only')
-    if args.child:
-        _require(args.size is not None and args.mode is not None, 'child-arguments')
-        try:
-            result = _child(args)
-        except (OSError, ValueError, RuntimeError, RecursionError, MemoryError) as error:
-            result = {'status': 'refused', 'size_mib': args.size, 'mode': args.mode,
-                      'traced': args.trace, 'error_type': type(error).__name__}
-        print(json.dumps(result, sort_keys=True), flush=True)
-        return 0
-    return _parent(args)
+    return size_benchmark_main(parser, sizes=SIZES, modes=MODES, child=_child, parent=_parent)
 
 
 if __name__ == '__main__':

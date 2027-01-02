@@ -2048,6 +2048,41 @@ def _download_refused_message(code):
     }.get(code, 'Kasus, daftar, atau nama file KKP EWS belum dapat diverifikasi.')
 
 
+def _bind_my_task_case(browser_scope, root, browser, headless, check_cancel,
+                       playwright_factory, account, requests, workspace_scope, progress, guard):
+    guard.boundary = 'browser'
+    launch, context, page = _launch_upload_browser(
+        browser_scope, root, browser, headless, check_cancel, playwright_factory)
+    guard.boundary = 'my_task'
+    context, page = _open_my_task(launch, context, page, account, headless, check_cancel,
+                                  guard.login_required)
+    _, page, cases = _scan_my_task_cases(
+        launch, context, page, account, check_cancel, guard.login_required)
+    guard.boundary_event('verified')
+    guard.boundary = 'selection'
+    selected = _select_case(requests, _cases_in_workspace(cases, workspace_scope), progress)
+    if selected is None:
+        return None
+    case, option = selected
+    guard.boundary = 'case_open'
+    open_ews_case(page, case, account, guard.login_required, check_cancel,
+                  wait_seconds=20 if headless else 300, allow_manual=not headless)
+    guard.boundary_event('verified')
+    return page, case, option
+
+
+def _read_ews_scope(browser_scope, reader, guard, root, storage_folder, option, workspace_scope):
+    guard.boundary = 'inventory'
+    inventory = reader.inventory()
+    guard.boundary_event('verified')
+    guard.boundary = 'metadata'
+    downloads = browser_scope.enter_context(held_storage_folder(root, storage_folder, downloads_folder))
+    scope = reader.case_scope(downloads, inventory=inventory)
+    _verify_selected_scope(scope, option, workspace_scope)
+    guard.boundary_event('verified')
+    return inventory, downloads, scope
+
+
 def run_kkp_ews(payload, root, job_id, browser, emit, check_cancel, *, headless, playwright_factory,
                 requests=None, storage_folder=None):
     progress = Progress(job_id, emit)
@@ -2060,36 +2095,18 @@ def run_kkp_ews(payload, root, job_id, browser, emit, check_cancel, *, headless,
         account, unblock = _download_arguments(inputs, headless, requests)
         diagnostics.record('operation.started', job_id=job_id, operation='kkp_ews',
                            headless=headless, kkp_ews_unblock=unblock)
-        guard.boundary = 'browser'
         with contextlib.ExitStack() as browser_scope:
-            launch, context, page = _launch_upload_browser(
-                browser_scope, root, browser, headless, check_cancel, playwright_factory)
-            guard.boundary = 'my_task'
-            context, page = _open_my_task(launch, context, page, account, headless, check_cancel,
-                                          guard.login_required)
-            context, page, cases = _scan_my_task_cases(
-                launch, context, page, account, check_cancel, guard.login_required)
-            guard.boundary_event('verified')
-            guard.boundary = 'selection'
-            selected = _select_case(requests, _cases_in_workspace(cases, workspace_scope), progress)
+            selected = _bind_my_task_case(
+                browser_scope, root, browser, headless, check_cancel, playwright_factory,
+                account, requests, workspace_scope, progress, guard)
             if selected is None:
                 progress.finished(False, None, status='CANCELLED',
                                   message='Unduhan KKP EWS dihentikan.')
                 return 4
-            case, option = selected
-            guard.boundary = 'case_open'
-            open_ews_case(page, case, account, guard.login_required, check_cancel,
-                          wait_seconds=20 if headless else 300, allow_manual=not headless)
-            guard.boundary_event('verified')
+            page, case, option = selected
             reader = EwsReader(page, case, check_cancel, job_id=job_id)
-            guard.boundary = 'inventory'
-            inventory = reader.inventory()
-            guard.boundary_event('verified')
-            guard.boundary = 'metadata'
-            downloads = browser_scope.enter_context(held_storage_folder(root, storage_folder, downloads_folder))
-            scope = reader.case_scope(downloads, inventory=inventory)
-            _verify_selected_scope(scope, option, workspace_scope)
-            guard.boundary_event('verified')
+            inventory, downloads, scope = _read_ews_scope(
+                browser_scope, reader, guard, root, storage_folder, option, workspace_scope)
             guard.boundary = 'publication'
             unblock_failed = 0
 
@@ -2142,36 +2159,18 @@ def run_kkp_ews_upload(payload, root, job_id, browser, emit, check_cancel, *, he
         account, folder = _upload_arguments(inputs, headless, requests)
         diagnostics.record('operation.started', job_id=job_id, operation='kkp_ews_upload',
                            headless=headless)
-        guard.boundary = 'browser'
         with contextlib.ExitStack() as browser_scope:
-            launch, context, page = _launch_upload_browser(
-                browser_scope, root, browser, headless, check_cancel, playwright_factory)
-            guard.boundary = 'my_task'
-            context, page = _open_my_task(launch, context, page, account, headless, check_cancel,
-                                          guard.login_required)
-            context, page, cases = _scan_my_task_cases(
-                launch, context, page, account, check_cancel, guard.login_required)
-            guard.boundary_event('verified')
-            guard.boundary = 'selection'
-            selected = _select_case(requests, _cases_in_workspace(cases, workspace_scope), progress)
+            selected = _bind_my_task_case(
+                browser_scope, root, browser, headless, check_cancel, playwright_factory,
+                account, requests, workspace_scope, progress, guard)
             if selected is None:
                 progress.finished(False, None, status='CANCELLED',
                                   message='Unggahan KKP EWS dihentikan.')
                 return 4
-            case, option = selected
-            guard.boundary = 'case_open'
-            open_ews_case(page, case, account, guard.login_required, check_cancel,
-                          wait_seconds=20 if headless else 300, allow_manual=not headless)
-            guard.boundary_event('verified')
+            page, case, option = selected
             reader = EwsReader(page, case, check_cancel, job_id=job_id)
-            guard.boundary = 'inventory'
-            inventory = reader.inventory()
-            guard.boundary_event('verified')
-            guard.boundary = 'metadata'
-            downloads = browser_scope.enter_context(held_storage_folder(root, storage_folder, downloads_folder))
-            scope = reader.case_scope(downloads, inventory=inventory)
-            _verify_selected_scope(scope, option, workspace_scope)
-            guard.boundary_event('verified')
+            inventory, downloads, scope = _read_ews_scope(
+                browser_scope, reader, guard, root, storage_folder, option, workspace_scope)
             guard.boundary = 'upload_preflight'
             uploads, status_update, field_name = plan_ews_uploads(
                 case, inventory, folder, downloads=downloads, scope=scope,

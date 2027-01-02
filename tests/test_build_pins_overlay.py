@@ -20,6 +20,8 @@ import pytest
 import coretax_build_pins as pins_mod
 import coretax_corporate
 
+from support_corporate_native import stub_corporate_identity
+
 DIGEST_A = 'a' * 64
 DIGEST_B = 'b' * 64
 UNPINNED_URL = 'https://synthetic.invalid/not-pinned.js'
@@ -391,6 +393,12 @@ def test_auto_refresh_records_nothing_when_no_asset_verifies(isolated_overlay):
     assert not isolated_overlay.exists(), 'an unverified build must not be persisted'
 
 
+def _stub_empty_corporate_view(monkeypatch):
+    stub_corporate_identity(monkeypatch)
+    monkeypatch.setattr(coretax_corporate, '_tabs',
+                        lambda page: (object(), SimpleNamespace(count=lambda: 0)))
+
+
 def test_gate_records_the_overlay_when_the_loaded_digest_is_missing(
         monkeypatch, tmp_path, isolated_overlay):
     """A renamed chunk leaves no loaded digest; the run must still self-heal.
@@ -399,18 +407,11 @@ def test_gate_records_the_overlay_when_the_loaded_digest_is_missing(
     document never referenced, so the gate's loaded digest is None. The refresh
     must still run, record what verifies, and refuse admission for this run.
     """
-    import coretax_browser
     import coretax_corporate
-    import coretax_json
     from spt_desktop import diagnostics
     from test_diagnostics import records
 
-    monkeypatch.setattr(coretax_browser, 'verify_detail_url', lambda *a: None)
-    monkeypatch.setattr(coretax_browser, 'list_taxpayer_id', lambda url: 'SYNTHETIC-ID')
-    monkeypatch.setattr(coretax_json, '_corporate_selected', lambda *a: {})
-    monkeypatch.setattr(coretax_json, '_check_corporate_route', lambda *a: None)
-    monkeypatch.setattr(coretax_corporate, '_tabs',
-                        lambda page: (object(), SimpleNamespace(count=lambda: 0)))
+    _stub_empty_corporate_view(monkeypatch)
 
     def evaluate(script, *args):
         # Nothing loaded for the pinned CIT URL; a fresh fetch still verifies.
@@ -454,18 +455,11 @@ def test_gate_auto_admits_on_drift_and_emits_diagnostic(
     24 Nov and fell to DOM on 26 Nov purely because the portal redeployed. The
     gate must now re-verify and admit instead of silently degrading.
     """
-    import coretax_browser
     import coretax_corporate
-    import coretax_json
     from spt_desktop import diagnostics
     from test_diagnostics import records
 
-    monkeypatch.setattr(coretax_browser, 'verify_detail_url', lambda *a: None)
-    monkeypatch.setattr(coretax_browser, 'list_taxpayer_id', lambda url: 'SYNTHETIC-ID')
-    monkeypatch.setattr(coretax_json, '_corporate_selected', lambda *a: {})
-    monkeypatch.setattr(coretax_json, '_check_corporate_route', lambda *a: None)
-    monkeypatch.setattr(coretax_corporate, '_tabs',
-                        lambda page: (object(), SimpleNamespace(count=lambda: 0)))
+    _stub_empty_corporate_view(monkeypatch)
 
     def evaluate(script, *args):
         return DIGEST_B  # the redeployed build, every asset verifies
@@ -489,18 +483,11 @@ def test_gate_auto_admits_on_drift_and_emits_diagnostic(
 def test_gate_refuses_and_records_nothing_when_the_remeasure_disagrees(
         monkeypatch, tmp_path, isolated_overlay):
     """A page whose loaded chunk differs from a fresh fetch stays fail-closed."""
-    import coretax_browser
     import coretax_corporate
-    import coretax_json
     from spt_desktop import diagnostics
     from test_diagnostics import records
 
-    monkeypatch.setattr(coretax_browser, 'verify_detail_url', lambda *a: None)
-    monkeypatch.setattr(coretax_browser, 'list_taxpayer_id', lambda url: 'SYNTHETIC-ID')
-    monkeypatch.setattr(coretax_json, '_corporate_selected', lambda *a: {})
-    monkeypatch.setattr(coretax_json, '_check_corporate_route', lambda *a: None)
-    monkeypatch.setattr(coretax_corporate, '_tabs',
-                        lambda page: (object(), SimpleNamespace(count=lambda: 0)))
+    _stub_empty_corporate_view(monkeypatch)
 
     def evaluate(script, *args):
         # The loaded chunk is DIGEST_B; a fresh fetch of the same URL says DIGEST_A.
@@ -854,17 +841,10 @@ def test_cancelled_replacement_proof_never_writes_overlay(isolated_overlay):
 
 def test_fetch_only_drift_cannot_admit_a_new_pin(monkeypatch, tmp_path, isolated_overlay):
     """Legacy resource evidence must never become loaded-script custody."""
-    import coretax_browser
-    import coretax_json
     from spt_desktop import diagnostics
     from test_diagnostics import records
 
-    monkeypatch.setattr(coretax_browser, 'verify_detail_url', lambda *a: None)
-    monkeypatch.setattr(coretax_browser, 'list_taxpayer_id', lambda url: 'SYNTHETIC-ID')
-    monkeypatch.setattr(coretax_json, '_corporate_selected', lambda *a: {})
-    monkeypatch.setattr(coretax_json, '_check_corporate_route', lambda *a: None)
-    monkeypatch.setattr(coretax_corporate, '_tabs',
-                        lambda page: (object(), SimpleNamespace(count=lambda: 0)))
+    _stub_empty_corporate_view(monkeypatch)
 
     def evaluate(script, *args):
         if script is coretax_corporate._BUILD_HASH:

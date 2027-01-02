@@ -867,14 +867,8 @@ def test_refresh_waits_for_delayed_natural_request_without_clicking(browser):
                     setTimeout(() => { document.querySelector('button').disabled = false; }, 2500);
                     </script>
                 """)
-            elif request.url == cases._LIST_URL:
-                route.fulfill(json={"IsSuccessful": True, "Payload": {
-                    "Data": [_source_row("TEST-001")], "TotalRecords": 1}})
-            elif request.url == cases._PROCESSING_LIST_URL:
-                route.fulfill(json={"IsSuccessful": True, "Payload": {
-                    "Data": [], "TotalRecords": 0}})
             else:
-                route.abort()
+                _serve_refresh_lists(cases, route)
 
         context.route("**/*", serve)
         result = cases._read_live(page, lambda: None)
@@ -916,14 +910,8 @@ def test_refresh_polls_until_disabled_control_becomes_actionable(browser):
                     setTimeout(() => { button.disabled = false; }, 1800);
                     </script>
                 """)
-            elif request.url == cases._LIST_URL:
-                route.fulfill(json={"IsSuccessful": True, "Payload": {
-                    "Data": [_source_row("TEST-001")], "TotalRecords": 1}})
-            elif request.url == cases._PROCESSING_LIST_URL:
-                route.fulfill(json={"IsSuccessful": True, "Payload": {
-                    "Data": [], "TotalRecords": 0}})
             else:
-                route.abort()
+                _serve_refresh_lists(cases, route)
 
         context.route("**/*", serve)
         result = cases._read_live(page, lambda: None)
@@ -1320,3 +1308,15 @@ def test_controller_retires_case_worker_with_unverified_result(tmp_path, defect)
     assert [(event["status"], event["percent"], event["message_code"]) for event in events] == [
         ("ERROR", 99, "controller.my_cases_result_invalid"),
     ]
+
+
+def _serve_refresh_lists(cases, route):
+    request = route.request
+    if request.url == cases._LIST_URL:
+        route.fulfill(json={"IsSuccessful": True, "Payload": {
+            "Data": [_source_row("TEST-001")], "TotalRecords": 1}})
+    elif request.url == cases._PROCESSING_LIST_URL:
+        route.fulfill(json={"IsSuccessful": True, "Payload": {
+            "Data": [], "TotalRecords": 0}})
+    else:
+        route.abort()

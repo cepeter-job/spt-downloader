@@ -13,6 +13,7 @@ read-back. Both write modes refuse before dispatch when the fresh record no
 longer matches the stale-write digest captured at live load.
 """
 from collections import Counter
+from contextlib import contextmanager
 from dataclasses import dataclass
 import copy
 import hashlib
@@ -242,72 +243,73 @@ def _live_lampiran_rows(view_payload):
     return result
 
 
-def _read_live_draft(payload, root, browser, headless, auth_event, check_cancel,
-                     requests, playwright_factory, send, messages):
+def _validated_case_url(value):
     try:
-        url = validate_case_url(payload['url'])
+        return validate_case_url(value)
     except AuditDraftError as error:
         raise AuditProgramRefused('case') from error
-    account = payload['account']
+
+
+@contextmanager
+def _owned_audit_api(root, browser, headless, auth_event, check_cancel,
+                     playwright_factory, account, url, send, loading_message):
     with (temporary_profile(root, 'login-run') as profile,
           system_ca_manager(playwright_factory()) as playwright):
         context, page = authenticate_owned(playwright, profile, browser, headless,
                                            auth_event, check_cancel, account=account)
         try:
-            send('progress', messages['loading'])
+            send('progress', loading_message)
             portal = AuditProgramPage(page, url, check_cancel)
-            api = AuditProgramApi(portal, check_cancel, portal.case_id)
-            sub_process_id, _ = portal.frame_ids()
-            workflow_step_id, _ = api.routing_binding(sub_process_id)
-            view_payload = api.view(sub_process_id, workflow_step_id)
-            catalog = load_catalog(root)
-            draft = draft_from_view_payload(view_payload, url, catalog=catalog)
-            # Tolerant read-side serialization: duplicate live rows travel to
-            # the editor flagged for repair; posting refuses them separately.
-            packet = {'step': 'loaded',
-                      'draft': draft_to_record(draft, require_positions=False,
-                                               require_papers=False, catalog=catalog,
-                                               allow_duplicates=True),
-                      'digest': overlay_digest(view_payload),
-                      'overlay': overlay_snapshot(view_payload),
-                      'lampirans': _live_lampiran_rows(view_payload),
-                      'catalog_digest': catalog_digest(catalog)}
-            reply = requests.request('audit_program', packet, 5)
-            if reply == {'received': False}:
-                return None
-            if not _receipt_ok(reply, packet):
-                raise AuditProgramRefused('receipt')
-            check_cancel()
-            return draft
+            yield portal, AuditProgramApi(portal, check_cancel, portal.case_id)
         finally:
             context.close()
+
+
+def _read_live_draft(payload, root, browser, headless, auth_event, check_cancel,
+                     requests, playwright_factory, send, messages):
+    url = _validated_case_url(payload['url'])
+    account = payload['account']
+    with _owned_audit_api(root, browser, headless, auth_event, check_cancel,
+                          playwright_factory, account, url, send, messages['loading']) as (portal, api):
+        sub_process_id, _ = portal.frame_ids()
+        workflow_step_id, _ = api.routing_binding(sub_process_id)
+        view_payload = api.view(sub_process_id, workflow_step_id)
+        catalog = load_catalog(root)
+        draft = draft_from_view_payload(view_payload, url, catalog=catalog)
+        # Tolerant read-side serialization: duplicate live rows travel to
+        # the editor flagged for repair; posting refuses them separately.
+        packet = {'step': 'loaded',
+                  'draft': draft_to_record(draft, require_positions=False,
+                                           require_papers=False, catalog=catalog,
+                                           allow_duplicates=True),
+                  'digest': overlay_digest(view_payload),
+                  'overlay': overlay_snapshot(view_payload),
+                  'lampirans': _live_lampiran_rows(view_payload),
+                  'catalog_digest': catalog_digest(catalog)}
+        reply = requests.request('audit_program', packet, 5)
+        if reply == {'received': False}:
+            return None
+        if not _receipt_ok(reply, packet):
+            raise AuditProgramRefused('receipt')
+        check_cancel()
+        return draft
 
 
 def _read_live_catalog(payload, root, job_id, browser, headless, auth_event, check_cancel,
                        playwright_factory, send):
-    try:
-        url = validate_case_url(payload['url'])
-    except AuditDraftError as error:
-        raise AuditProgramRefused('case') from error
+    url = _validated_case_url(payload['url'])
     account = payload['account']
-    with (temporary_profile(root, 'login-run') as profile,
-          system_ca_manager(playwright_factory()) as playwright):
-        context, page = authenticate_owned(playwright, profile, browser, headless,
-                                           auth_event, check_cancel, account=account)
+    loading = 'Memperbarui daftar referensi Program Pemeriksaan dari Coretax.'
+    with _owned_audit_api(root, browser, headless, auth_event, check_cancel,
+                          playwright_factory, account, url, send, loading) as (_, api):
+        groups = api.read_reference()
         try:
-            send('progress', 'Memperbarui daftar referensi Program Pemeriksaan dari Coretax.')
-            portal = AuditProgramPage(page, url, check_cancel)
-            api = AuditProgramApi(portal, check_cancel, portal.case_id)
-            groups = api.read_reference()
-            try:
-                entries = catalog_entries(groups)
-                stage_catalog(root, job_id, entries)
-            except AuditCatalogError as error:
-                raise AuditProgramRefused('catalog') from error
-            check_cancel()
-            return True
-        finally:
-            context.close()
+            entries = catalog_entries(groups)
+            stage_catalog(root, job_id, entries)
+        except AuditCatalogError as error:
+            raise AuditProgramRefused('catalog') from error
+        check_cancel()
+        return True
 
 
 def _remove_requests_folder(requests):
@@ -474,69 +476,58 @@ def _classify_save_outcome(outcome, api, sub_process_id, workflow_step_id, url, 
 
 def _save_live_draft(payload, root, browser, headless, auth_event, check_cancel,
                      requests, playwright_factory, send, messages):
-    try:
-        url = validate_case_url(payload['url'])
-    except AuditDraftError as error:
-        raise AuditProgramRefused('case') from error
+    url = _validated_case_url(payload['url'])
     account = payload['account']
-    with (temporary_profile(root, 'login-run') as profile,
-          system_ca_manager(playwright_factory()) as playwright):
-        context, page = authenticate_owned(playwright, profile, browser, headless,
-                                           auth_event, check_cancel, account=account)
+    with _owned_audit_api(root, browser, headless, auth_event, check_cancel,
+                          playwright_factory, account, url, send, messages['loading']) as (portal, api):
+        sub_process_id, _ = portal.frame_ids()
+        workflow_step_id, component_id = api.routing_binding(sub_process_id)
+        view_payload = api.view(sub_process_id, workflow_step_id)
+        # Stale-write guard: the operator reviewed the record captured at
+        # live load. If Coretax changed the guarded scope since then, the
+        # overlay would silently delete the newer rows; refuse instead.
+        if overlay_digest(view_payload) != payload['digest']:
+            raise AuditProgramRefused('stale')
+        diff = overlay_diff(payload['overlay'], overlay_snapshot(view_payload))
+        confirmed = _request_save_confirmation(requests, url, view_payload, diff)
+        if confirmed is None:
+            return 'CANCELLED'
+        record, removals, expected_catalog_digest = confirmed
+        # Bind staged deletions to the pre-consent read and the complete
+        # row fingerprint carried from initial live load before re-reading.
+        validate_lampiran_deletion_targets(view_payload, removals)
         try:
-            send('progress', messages['loading'])
-            portal = AuditProgramPage(page, url, check_cancel)
-            api = AuditProgramApi(portal, check_cancel, portal.case_id)
-            sub_process_id, _ = portal.frame_ids()
-            workflow_step_id, component_id = api.routing_binding(sub_process_id)
-            view_payload = api.view(sub_process_id, workflow_step_id)
-            # Stale-write guard: the operator reviewed the record captured at
-            # live load. If Coretax changed the guarded scope since then, the
-            # overlay would silently delete the newer rows; refuse instead.
-            if overlay_digest(view_payload) != payload['digest']:
-                raise AuditProgramRefused('stale')
-            diff = overlay_diff(payload['overlay'], overlay_snapshot(view_payload))
-            confirmed = _request_save_confirmation(requests, url, view_payload, diff)
-            if confirmed is None:
-                return 'CANCELLED'
-            record, removals, expected_catalog_digest = confirmed
-            # Bind staged deletions to the pre-consent read and the complete
-            # row fingerprint carried from initial live load before re-reading.
-            validate_lampiran_deletion_targets(view_payload, removals)
-            try:
-                catalog = load_catalog(root)
-            except AuditCatalogError as error:
-                raise AuditProgramRefused('catalog') from error
-            if catalog_digest(catalog) != expected_catalog_digest:
-                raise AuditProgramRefused('catalog_drift')
-            try:
-                draft = draft_from_record(record, catalog=catalog)
-            except AuditDraftError as error:
-                # A duplicate consent draft never reaches Coretax; name the
-                # reason so the operator is told to repair the rows instead of
-                # seeing the generic consent refusal.
-                raise AuditProgramRefused(
-                    'duplicate' if str(error) == 'duplicate' else 'consent') from error
-            # The consent dialog can stay open for up to a minute while
-            # another writer edits Coretax. Re-read the bound record and
-            # re-verify the stale-write digest immediately before building
-            # and dispatching the payload; never retry after a mismatch.
-            fresh_view = api.view(sub_process_id, workflow_step_id)
-            if overlay_digest(fresh_view) != payload['digest']:
-                raise AuditProgramRefused('stale')
-            validate_lampiran_deletion_targets(fresh_view, removals)
-            envelope = build_save_payload(
-                fresh_view, workflow_step_id, component_id, draft, catalog=catalog,
-                remove_attachments=removals)
-            check_cancel()
-            outcome = _save_outcome(api, envelope)
-            expected_lampirans = (
-                envelope['Data']['Lampirans'] if removals else None)
-            return _classify_save_outcome(
-                outcome, api, sub_process_id, workflow_step_id, url, draft, catalog,
-                fresh_view, expected_lampirans)
-        finally:
-            context.close()
+            catalog = load_catalog(root)
+        except AuditCatalogError as error:
+            raise AuditProgramRefused('catalog') from error
+        if catalog_digest(catalog) != expected_catalog_digest:
+            raise AuditProgramRefused('catalog_drift')
+        try:
+            draft = draft_from_record(record, catalog=catalog)
+        except AuditDraftError as error:
+            # A duplicate consent draft never reaches Coretax; name the
+            # reason so the operator is told to repair the rows instead of
+            # seeing the generic consent refusal.
+            raise AuditProgramRefused(
+                'duplicate' if str(error) == 'duplicate' else 'consent') from error
+        # The consent dialog can stay open for up to a minute while
+        # another writer edits Coretax. Re-read the bound record and
+        # re-verify the stale-write digest immediately before building
+        # and dispatching the payload; never retry after a mismatch.
+        fresh_view = api.view(sub_process_id, workflow_step_id)
+        if overlay_digest(fresh_view) != payload['digest']:
+            raise AuditProgramRefused('stale')
+        validate_lampiran_deletion_targets(fresh_view, removals)
+        envelope = build_save_payload(
+            fresh_view, workflow_step_id, component_id, draft, catalog=catalog,
+            remove_attachments=removals)
+        check_cancel()
+        outcome = _save_outcome(api, envelope)
+        expected_lampirans = (
+            envelope['Data']['Lampirans'] if removals else None)
+        return _classify_save_outcome(
+            outcome, api, sub_process_id, workflow_step_id, url, draft, catalog,
+            fresh_view, expected_lampirans)
 
 
 def _request_upload_confirmation(requests, url, view_payload, pin, document_number,
@@ -759,51 +750,40 @@ def _save_uploaded_row(api, fresh_view, sub_process_id, workflow_step_id, compon
 
 def _upload_live_file(payload, root, browser, headless, auth_event, check_cancel,
                       requests, playwright_factory, send, messages):
-    try:
-        url = validate_case_url(payload['url'])
-    except AuditDraftError as error:
-        raise AuditProgramRefused('case') from error
+    url = _validated_case_url(payload['url'])
     account = payload['account']
     label = payload['document_number']
     upload_fields = payload.get('upload_fields')
-    with (temporary_profile(root, 'login-run') as profile,
-          system_ca_manager(playwright_factory()) as playwright):
-        context, page = authenticate_owned(playwright, profile, browser, headless,
-                                           auth_event, check_cancel, account=account)
-        try:
-            send('progress', messages['loading'])
-            portal = AuditProgramPage(page, url, check_cancel)
-            api = AuditProgramApi(portal, check_cancel, portal.case_id)
-            sub_process_id, _ = portal.frame_ids()
-            workflow_step_id, component_id = api.routing_binding(sub_process_id)
-            view_payload = _fresh_upload_view(
-                api, sub_process_id, workflow_step_id, payload['digest'])
-            _require_upload_identity(view_payload['Data'])
-            pin = _pin_upload_file(payload['file'])
-            _preflight_upload(view_payload, workflow_step_id, component_id,
-                              label, pin.filename)
-            check_cancel()
-            if not _request_upload_confirmation(
-                    requests, url, view_payload, pin, label, upload_fields):
-                return 'CANCELLED'
-            check_cancel()
-            file_bytes = _read_pinned_upload(pin)
-            check_cancel()
-            fresh_view = _fresh_upload_view(
-                api, sub_process_id, workflow_step_id, payload['digest'])
-            _require_upload_route(
-                api.routing_binding(sub_process_id), workflow_step_id, component_id)
-            _preflight_upload(fresh_view, workflow_step_id, component_id,
-                              label, pin.filename)
-            check_cancel()
-            state, record = _dispatch_upload(api, file_bytes, pin, label, upload_fields)
-            if state != 'ack':
-                return state
-            return _save_uploaded_row(
-                api, fresh_view, sub_process_id, workflow_step_id, component_id,
-                record, label, check_cancel)
-        finally:
-            context.close()
+    with _owned_audit_api(root, browser, headless, auth_event, check_cancel,
+                          playwright_factory, account, url, send, messages['loading']) as (portal, api):
+        sub_process_id, _ = portal.frame_ids()
+        workflow_step_id, component_id = api.routing_binding(sub_process_id)
+        view_payload = _fresh_upload_view(
+            api, sub_process_id, workflow_step_id, payload['digest'])
+        _require_upload_identity(view_payload['Data'])
+        pin = _pin_upload_file(payload['file'])
+        _preflight_upload(view_payload, workflow_step_id, component_id,
+                          label, pin.filename)
+        check_cancel()
+        if not _request_upload_confirmation(
+                requests, url, view_payload, pin, label, upload_fields):
+            return 'CANCELLED'
+        check_cancel()
+        file_bytes = _read_pinned_upload(pin)
+        check_cancel()
+        fresh_view = _fresh_upload_view(
+            api, sub_process_id, workflow_step_id, payload['digest'])
+        _require_upload_route(
+            api.routing_binding(sub_process_id), workflow_step_id, component_id)
+        _preflight_upload(fresh_view, workflow_step_id, component_id,
+                          label, pin.filename)
+        check_cancel()
+        state, record = _dispatch_upload(api, file_bytes, pin, label, upload_fields)
+        if state != 'ack':
+            return state
+        return _save_uploaded_row(
+            api, fresh_view, sub_process_id, workflow_step_id, component_id,
+            record, label, check_cancel)
 
 
 def _upload_terminal(outcome, messages):

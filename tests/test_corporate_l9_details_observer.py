@@ -114,22 +114,14 @@ def test_real_observer_original_custody_held_replay_and_reopened_full_l9(
     import coretax_exporter as exporter
     from support_templates import source_run
     fixture = Fixture(browser, monkeypatch, shared_catalog_contract, defect=defect)
-    forms_seen, decoded, fallback = [], [], []
-    original_observe, original_adapt = driver.observe_corporate_forms, adapter.adapt_corporate_detail
-    def observe(*args, **kwargs):
-        forms = original_observe(*args, **kwargs)
-        forms_seen.append(deepcopy(forms))
-        return forms
-    def project(*args, **kwargs):
-        result = original_adapt(*args, **kwargs)
-        decoded.append(deepcopy(result))
-        return result
+    from support_corporate_native import spy_on_corporate_projection
+
+    forms_seen, decoded, original_adapt = spy_on_corporate_projection(monkeypatch, driver, adapter)
+    fallback = []
     def dom(*args, **kwargs):
         fallback.append(True)
         return {'capture_complete': False, 'sections': [{'name': 'DOM-FALLBACK-SENTINEL'}],
                 'errors': [], 'attachments': []}
-    monkeypatch.setattr(driver, 'observe_corporate_forms', observe)
-    monkeypatch.setattr(adapter, 'adapt_corporate_detail', project)
     monkeypatch.setattr(driver, 'capture_detail', dom)
     # Financial PDFs remain an independent acceptance gate; no fabricated PDF.
     monkeypatch.setattr(driver, 'capture_financial_detail', lambda *a, **k: {
@@ -338,15 +330,7 @@ def test_l9_natural_offset_probe_rows100_adopts_and_keeps_seed_out_of_pages(
     try:
         with DetailJsonCapture(fixture.context, fixture.page, fixture.record, corpus.SCOPE,
                                tmp_path, l3b_api_first=True) as capture:
-            page = open_selected(fixture, capture)
-            page.evaluate("""() => sessionStorage.setItem('cats-angular-clientuser:synthetic',
-                JSON.stringify({token_type:'Bearer',access_token:'synthetic-fixture'}))""")
-            forms = observer.observe_forms(page, fixture.record, corpus.SCOPE, capture,
-                                           approved_digest=fixture.pins[ASSET])
-            assert forms is not None
-            manifest = capture.drain()
-            assert manifest['complete']
-            l9 = next(f for f in forms if f['name'] == 'L9')
+            page, forms, manifest, l9 = _observe_l9_probe(fixture, capture)
             assert l9['projection']['group_pagination'] == MODE
             assert [[p['offset'] for p in g['pages']] for g in l9['grids']] == [
                 [0, 100]] + [[0]] * 11
@@ -383,15 +367,7 @@ def test_l9_probe_rejection_falls_back_to_seed_size(
     try:
         with DetailJsonCapture(fixture.context, fixture.page, fixture.record, corpus.SCOPE,
                                tmp_path, l3b_api_first=True) as capture:
-            page = open_selected(fixture, capture)
-            page.evaluate("""() => sessionStorage.setItem('cats-angular-clientuser:synthetic',
-                JSON.stringify({token_type:'Bearer',access_token:'synthetic-fixture'}))""")
-            forms = observer.observe_forms(page, fixture.record, corpus.SCOPE, capture,
-                                           approved_digest=fixture.pins[ASSET])
-            assert forms is not None
-            manifest = capture.drain()
-            assert manifest['complete']
-            l9 = next(f for f in forms if f['name'] == 'L9')
+            _, forms, manifest, l9 = _observe_l9_probe(fixture, capture)
             assert [[p['offset'] for p in g['pages']] for g in l9['grids']] == [
                 [0, 10, 20]] + [[0]] * 11
             assert [p['request_json']['Rows'] for p in l9['grids'][0]['pages']] == [10, 10, 10]
@@ -648,3 +624,16 @@ def test_l9_original_total_contradiction_is_fatal_not_overwritten():
         list(driver._track_l9_original_totals([first,second],{'record_id':corpus.RECORD_ID},
                                              corpus.SCOPE,ROUTE,totals))
     assert totals=={name:1}
+
+
+def _observe_l9_probe(fixture, capture):
+    page = open_selected(fixture, capture)
+    page.evaluate("""() => sessionStorage.setItem('cats-angular-clientuser:synthetic',
+        JSON.stringify({token_type:'Bearer',access_token:'synthetic-fixture'}))""")
+    forms = observer.observe_forms(page, fixture.record, corpus.SCOPE, capture,
+                                   approved_digest=fixture.pins[ASSET])
+    assert forms is not None
+    manifest = capture.drain()
+    assert manifest['complete']
+    l9 = next(f for f in forms if f['name'] == 'L9')
+    return page, forms, manifest, l9

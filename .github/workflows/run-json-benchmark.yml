@@ -6,6 +6,7 @@ on:
     branches: [main]
     paths:
       - 'scripts/benchmark_run_json.py'
+      - 'scripts/benchmark_support.py'
       - 'coretax_run_json.py'
       - 'coretax_browser.py'
       - 'coretax.py'

@@ -1,18 +1,19 @@
 """Closed naturally emitted Corporate reference transports; synthetic CI only."""
 from copy import deepcopy
-import json
 
 import pytest
 
 import coretax_corporate_projection_l11c as l11c_slice
 import coretax_json as adapter
 import support_json_corpus as corpus
-from coretax_json_capture import DetailJsonCapture, checkpoint_bodies
+from coretax_json_capture import DetailJsonCapture
 from support_json_network import Context, Frame, exchange
 from test_json_capture import Page, SCOPE
 from test_corporate_component_lifetime import selected, DETAIL
 from test_corporate_l7_native import bindings as legacy_bindings, packet as legacy_packet, selected as corpus_record
 from test_corporate_l3_native import packet
+
+from support_corporate_native import assert_catalog_custody
 
 
 BASE = adapter.ORIGIN + '/referencedata/api/currentreferencedata/id-ID/'
@@ -28,18 +29,9 @@ def catalog(kind):
 
 @pytest.mark.parametrize('kind', NEW_KINDS)
 def test_natural_singleton_retains_original_bytes_and_legacy_adapter_compatibility(tmp_path, kind):
-    context, record = Context(), selected()
-    page = Page(context, DETAIL)
-    record['detail_url'] = DETAIL
-    raw = json.dumps({'IsSuccessful': True, 'Payload': catalog(kind)}).encode()
-    with DetailJsonCapture(context, page, record, SCOPE, tmp_path) as capture:
-        response = exchange(context, page, raw=raw, method='GET', url=BASE + kind)
-        capture.bind_detail_page(page)
-        saved = capture.drain()
-        assert saved['complete'] and saved['counts']['accepted'] == 1
-        bodies = list(capture.iter_bodies())
-        assert bodies[0]['body'] == raw and response.reads == 1
-        assert checkpoint_bodies(tmp_path, saved, record, SCOPE) == bodies
+    raw = assert_catalog_custody(
+        tmp_path, record=selected(), page_type=Page, detail_url=DETAIL, scope=SCOPE,
+        base=BASE, kind=kind, catalog_rows=catalog(kind))
     # Unused admitted catalogs remain custody, never an unbound business response.
     other = packet({'IsSuccessful': True, 'Payload': catalog(kind)}, 2, BASE + kind, None, method='GET')
     other['context'].pop('component_lifetime')

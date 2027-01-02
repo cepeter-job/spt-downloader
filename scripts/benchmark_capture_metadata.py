@@ -17,6 +17,8 @@ import subprocess
 import sys
 import time
 
+from scripts.benchmark_support import _require, benchmark_commit, benchmark_output
+
 CALLS = 100
 REPETITIONS = 5
 CHILD_TIMEOUT = 60
@@ -28,11 +30,6 @@ TAXPAYER = '0000000000000001'
 RECORD = 'synthetic-record'
 ENDPOINT = ORIGIN + '/returnsheet/api/loadndvat/lc-grid'
 BOUND_URL = ORIGIN + '/returnsheets/id-ID/fixture-return/' + TAXPAYER + '/' + RECORD
-
-
-def _require(condition, description):
-    if not condition:
-        raise RuntimeError(description)
 
 
 class _Frame:
@@ -235,18 +232,10 @@ def _summaries(rows):
 
 
 def _parent(args):
-    from spt_desktop.runtime import PYTHON_PROFILES
-
-    _require(platform.python_version() == PYTHON_PROFILES['production']
-             and sys._is_gil_enabled(), 'python-profile')
-    commit = subprocess.run(['git', 'rev-parse', 'HEAD'], check=True,
-                            capture_output=True, text=True, timeout=10).stdout.strip()
-    _require(commit == os.environ['BENCHMARK_SHA'], 'commit')
+    commit = benchmark_commit()
     cases = tuple(value for value in args.cases.split(',') if value)
     _require(cases and len(set(cases)) == len(cases) and set(cases) <= set(CASES), 'cases')
-    output = args.output
-    _require(output is not None and output.resolve().is_relative_to(
-        Path(os.environ['RUNNER_TEMP']).resolve()), 'output')
+    output = benchmark_output(args.output)
     report = {'schema': 3, 'commit': commit, 'run_id': os.environ['GITHUB_RUN_ID'],
               'run_attempt': os.environ['GITHUB_RUN_ATTEMPT'], 'os': sys.platform,
               'python': platform.python_version(),

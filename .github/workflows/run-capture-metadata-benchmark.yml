@@ -6,6 +6,7 @@ on:
     branches: [main]
     paths:
       - 'scripts/benchmark_capture_metadata.py'
+      - 'scripts/benchmark_support.py'
       - 'coretax_json_capture.py'
       - '.github/workflows/run-capture-metadata-benchmark.yml'
 

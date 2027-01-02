@@ -11,6 +11,7 @@ from tempfile import NamedTemporaryFile
 
 from . import diagnostics
 from .build_info import resource_root
+from .json_policy import read_catalog_entries
 
 
 _FILE = 'audit-program-catalog.json'
@@ -318,19 +319,10 @@ def _validate(entries, *, complete):
 
 def _read_catalog(path, *, source='local'):
     try:
-        with path.open('rb') as stream:
-            raw = stream.read(_MAX_BYTES + 1)
-        if len(raw) > _MAX_BYTES:
-            reason = 'oversized'
-        else:
-            document = json.loads(raw)
-            if (not isinstance(document, dict) or set(document) != {'version', 'entries'}
-                    or type(document['version']) is not int or document['version'] != _VERSION):
-                reason = 'schema'
-            else:
-                entries = document['entries']
-                _validate(entries, complete=False)
-                return entries
+        entries, reason = read_catalog_entries(path, max_bytes=_MAX_BYTES, version=_VERSION)
+        if reason is None:
+            _validate(entries, complete=False)
+            return entries
     except FileNotFoundError:
         if source == 'local':
             return {}  # Normal on a new profile.
