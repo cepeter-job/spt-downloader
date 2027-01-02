@@ -78,10 +78,13 @@ _NORMALIZATION_ROUNDS = 4
 def _candidate_is_unsafe(candidate):
     if SECRET_TEXT.search(candidate) or _metadata_tokens_have_secret(candidate):
         return True
-    has_separator = ':' in candidate or '=' in candidate
+    stripped = candidate.strip()
+    if not any(char.isalnum() for char in stripped):
+        return True
+    has_separator = ':' in stripped or '=' in stripped
     return has_separator and (
-        '"' in candidate or "'" in candidate
-        or candidate.lstrip().startswith(('{', '['))
+        '"' in stripped or "'" in stripped
+        or stripped.startswith(('{', '['))
     )
 
 

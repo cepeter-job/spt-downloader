@@ -388,7 +388,7 @@ def test_secret_property_in_malformed_embedded_text_is_still_rejected(tmp_path, 
 
 @pytest.mark.parametrize('text', [
     '{ "bukan_json": }', '{"bukan_json": 1', '[Catatan: 12]', '"Catatan: 12',
-    '{field\\u003a 12', '{field\\x3a 12',
+    '{field\\u003a 12', '{field\\x3a 12', '{', '[', '"',
 ])
 def test_ambiguous_structured_plain_text_is_refused(tmp_path, text):
     _, result = _capture_embedded_text(tmp_path, text)
