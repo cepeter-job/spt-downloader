@@ -42,7 +42,7 @@ def _read_base_header(stylesheet: str) -> tuple[str, int] | None:
     position += 2
 
     position = _skip_header_whitespace(stylesheet, position)
-    if stylesheet[position:position + 4].lower() != 'base':
+    if stylesheet[position:position + 4].casefold() != 'base':
         return None
     position += 4
 
