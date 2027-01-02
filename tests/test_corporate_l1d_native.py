@@ -162,14 +162,20 @@ def test_unproved_l1d_semantic_branch_keeps_whole_record_fallback_without_mutati
 
 
 @pytest.mark.parametrize('observed', [False, True])
-@pytest.mark.parametrize('defect', ['lifetime', 'invalid-previous'])
-def test_l1d_source_contradiction_is_fatal_before_semantic_fallback(observed, defect):
+@pytest.mark.parametrize('previous', ['{', '{not json', '[not json', '"not json'])
+def test_l1d_invalid_previous_encoding_is_fatal_before_semantic_fallback(observed, previous):
     value = envelope()
-    if defect == 'invalid-previous':
-        value['Payload']['PreviousFormData'] = '{'
+    value['Payload']['PreviousFormData'] = previous
     raw = packet(value)
-    if defect == 'lifetime':
-        raw['context']['component_lifetime']['detail_owner'] = False
+    with pytest.raises(JsonSafetyError):
+        adapt_corporate_detail([raw], selected(), corpus.SCOPE, bindings() if observed else [])
+
+
+@pytest.mark.parametrize('observed', [False, True])
+def test_l1d_lifetime_contradiction_is_fatal_before_semantic_fallback(observed):
+    value = envelope()
+    raw = packet(value)
+    raw['context']['component_lifetime']['detail_owner'] = False
     with pytest.raises(JsonSafetyError):
         adapt_corporate_detail([raw], selected(), corpus.SCOPE, bindings() if observed else [])
 

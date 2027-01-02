@@ -798,6 +798,26 @@ def _corporate_embedded_json(raw):
         raise JsonSafetyError('Corporate source JSON cannot be safely decoded') from None
 
 
+_ENCODED_PARENT_FIELDS = ('PreviousFormData', 'LastSubmittedFormData')
+
+
+def _corporate_validate_parent_encodings(envelope):
+    payload = envelope.get('Payload') if isinstance(envelope, dict) else None
+    if not isinstance(payload, dict):
+        return
+    for field in _ENCODED_PARENT_FIELDS:
+        value = payload.get(field)
+        if value is None or type(value) is not str:
+            continue
+        text = value.lstrip()
+        if not text.startswith(('{', '[', '"')):
+            continue
+        try:
+            _corporate_json(text)
+        except JsonSafetyError:
+            raise JsonSafetyError('Corporate parent form encoding is invalid') from None
+
+
 def _corporate_secret_key(value):
     return secret_key(value)
 
@@ -1126,6 +1146,7 @@ def _corporate_packet(item, selected, scope, attempt, sequences, *, allow_pph21_
         raise JsonSafetyError('Captured corporate HTTP authorization is unsafe')
     envelope = _corporate_json(raw)
     _corporate_privacy(envelope)
+    _corporate_validate_parent_encodings(envelope)
     if reference and isinstance(envelope, dict):
         _reference_locale(envelope.get('Payload'))
     if (urlparse(endpoint).path == '/returnsheet/api/prefillreturnsheet/corporate-income'
