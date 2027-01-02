@@ -241,7 +241,11 @@ Compact cards keep their title, action, and result status visible. The action
 also exposes its description through a tooltip and to assistive technology.
 The window can still be resized or maximized. Narrow
 windows stack the folder panel below the actions. The body can scroll on smaller
-work areas or after resizing; the progress and Stop dock stays visible.
+work areas or after resizing, including horizontally when controls need more
+width; the progress and Stop dock stays visible. The three buttons under the
+download cards share control metrics and equal columns sized from the widest
+label. Merge Sedotan SPT exposes its current readiness or blocker to assistive
+technology as well as in its tooltip.
 **Upload KKP EWS** has a separate preparation panel that explains the send and
 confirmation steps.
 Source and frozen GUI self-tests check wide and narrow placement and stylesheet
@@ -252,6 +256,8 @@ case-year without starting a worker. The frozen report's `checks` gate includes
 
 **Pengaturan → Tema** lists **Terang**, **Gelap**, and any
 [developer-bundled themes](../pengembangan.md#add-a-desktop-theme).
+The theme field fits its labels. Settings dropdowns use scrollable lists with
+rows sized from the current font. The theme list shows at most eight rows.
 **Simpan** applies the theme to the workspace and dialogs and saves it for
 the next launch.
 Missing or unrecognized choices use **Terang**. The light palette uses
