@@ -9,7 +9,8 @@ from coretax_build_pins import resolve_role_url
 from coretax_corporate import _BUILD_HASH, _tabs, _turn_grid, _native_panel, _auto_refresh_build_pins
 from coretax_pph21_json_bindings import BRANCH_SUMMARY_NAME, BRANCH_SUMMARY_ENDPOINT, BRANCH_SUMMARY_HEADERS
 from coretax_masa_observer import (TABLE, _PPN_MAIN_BUILD_HASH, _observations, _pages, _requests,
-                                   _acquire_or_reacquire, _failure_gate, _masa_ignored_sequences,
+                                   _acquire_or_reacquire, _acquire_single, _MasaBindingUnavailable,
+                                   _failure_gate, _masa_ignored_sequences,
                                    _reference_order_build,
                                    _MASA_GRID_BUDGET_SECONDS, _MASA_TAB_CEILING_SECONDS)
 
@@ -348,8 +349,16 @@ def observe_pph21_forms(page, record, scope, capture, *, max_pages=1000, check_c
                 if not isinstance(fields, list):
                     return _field_gate(name, fields)
                 stage = 'branch_request'
-                requests = _requests(_observations(capture, record, scope), BRANCH_SUMMARY_ENDPOINT,
-                                     record['record_id'], identity='ReturnSheetRecordId')
+                try:
+                    requests = _requests(_observations(capture, record, scope), BRANCH_SUMMARY_ENDPOINT,
+                                         record['record_id'], identity='ReturnSheetRecordId')
+                except _MasaBindingUnavailable:
+                    if not _acquire_single(capture, BRANCH_SUMMARY_ENDPOINT,
+                            {'ReturnSheetRecordId': record['record_id']},
+                            'ReturnSheetRecordId', check_cancel):
+                        return _gate('grid_structure')
+                    requests = _requests(_observations(capture, record, scope), BRANCH_SUMMARY_ENDPOINT,
+                                         record['record_id'], identity='ReturnSheetRecordId')
                 if len(requests) != 1 or requests[0]['request_json'] != {'ReturnSheetRecordId': record['record_id']}:
                     return _gate('grid_structure')
                 forms.append({'name': name, 'fields': fields, 'builds': dict(builds), **environment,
@@ -380,7 +389,15 @@ def observe_pph21_forms(page, record, scope, capture, *, max_pages=1000, check_c
                         **physical.evaluate(TABLE.replace('GROUP', GROUP_JS)), **physical.evaluate(_INDUK_TABLE)})
                 stage = 'primary_request'
                 endpoint = ORIGIN + '/returnsheet/api/prefillreturnsheet/article-2126'
-                requests = _requests(_observations(capture, record, scope), endpoint, record['record_id'])
+                try:
+                    requests = _requests(_observations(capture, record, scope), endpoint, record['record_id'])
+                except _MasaBindingUnavailable:
+                    from coretax_json_capture import _masa_primary_body
+                    body = _masa_primary_body('PPh Pasal 21/26', record['record_id'])
+                    if body is None or not _acquire_single(
+                            capture, endpoint, body, 'RecordId', check_cancel):
+                        return _gate('request_binding')
+                    requests = _requests(_observations(capture, record, scope), endpoint, record['record_id'])
                 if any(item['request_json'].get('onManualClick') is not False for item in requests):
                     return _gate('reference')
                 binding['primary'] = {'endpoint': endpoint, 'requests': requests}

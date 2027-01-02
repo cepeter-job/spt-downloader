@@ -717,6 +717,16 @@ _MASA_ALLOWED_QUERY_KEYS = _MASA_REQUIRED_QUERY_KEYS | frozenset({'SortField', '
 # The reviewed PPN flow admits only literal true; Unifikasi/PPh21 never send it.
 _MASA_PPN_LOADNDVAT_EXTRA_KEYS = frozenset({'IsNormalVAT'})
 _MASA_PROBE_PAGE_SIZE = 100
+# Reviewed single-request passive endpoints (issue #662). Direct acquisition
+# fires only when the natural request was never observed; the dispatched
+# body is fixed below and the reply must match observer custody byte-for-byte.
+_MASA_PRIMARY_ROLES = {
+    'PPN': (ORIGIN + '/returnsheet/api/prefillreturnsheet/nvat', 'RecordId'),
+    'PPh Unifikasi': (ORIGIN + '/returnsheet/api/prefillreturnsheet/withholding-tax', 'RecordId'),
+    'PPh Pasal 21/26': (ORIGIN + '/returnsheet/api/prefillreturnsheet/article-2126', 'RecordId'),
+}
+_MASA_PPN_FOOTER_ENDPOINT = ORIGIN + '/returnsheet/api/loadndvat/lc-grid/footer'
+_MASA_BRANCH_SUMMARY_ENDPOINT = ORIGIN + '/returnsheet/api/loadarticle2126/branchid-summary-grid'
 
 
 def _masa_api_families(value):
@@ -4121,8 +4131,103 @@ class _MasaSeedMixin:
             result['masa_direct'] = masa_direct
 
 
+def _masa_primary_body(tax, record_id):
+    if tax == 'PPN':
+        return {'RecordId': record_id, 'OnManualClick': False}
+    if tax == 'PPh Unifikasi':
+        return {'RecordId': record_id}
+    if tax == 'PPh Pasal 21/26':
+        return {'RecordId': record_id, 'onManualClick': False}
+    return None
+
+
 class _MasaGridMixin:
     """Cohesive DetailJsonCapture behavior; no instance state of its own."""
+
+    def acquire_masa_single(self, endpoint, body, identity, check_cancel, deadline):
+        """Dispatch one reviewed single-request read; custody comes from observer.
+
+        Returns True only when exactly one finished 200 packet for the exact
+        body was observed with byte-identical bytes. Missing packet, auth
+        refusal or budget exhaustion returns False (whole-record fallback).
+        Identity contradictions and Stop stay fatal through _verify_binding.
+        """
+        from playwright.sync_api import Error as PlaywrightError
+        from coretax_portal_request import CORETAX_BROWSER_REQUEST, CORETAX_SESSION_PREFIX
+
+        gate, started = 'session', time.monotonic()
+        self._cancel(check_cancel)
+        try:
+            self._verify_binding()
+            if (not self.masa_api_first or self._result is not None or self._reasons
+                    or self._masa_document is None
+                    or getattr(self.context, '_spt_financial_route_policy', None) != 'service_workers_blocked'):
+                return False
+            if (not isinstance(body, dict) or body.get(identity) != self.record_id
+                    or type(body.get(identity)) is not str):
+                gate = 'record_identity'
+                return False
+            gate = 'guard'
+            doc_ok = self._masa_document.evaluate(
+                '(doc) => doc === document && location.href.startsWith(spec.route.split("?")[0])'
+                ' && navigator.language === "id-ID"'
+                ' && Intl.DateTimeFormat().resolvedOptions().timeZone === "Asia/Jakarta"',
+                {'route': self._bound_url})
+            self._cancel(check_cancel)
+            self._verify_binding()
+            if doc_ok is not True or self._reasons:
+                gate = 'guard'
+                return False
+            gate = 'transport'
+            remaining = int((deadline - time.monotonic()) * 1000)
+            if remaining <= 0:
+                gate = 'budget'
+                return False
+            before = self._seen
+            js = ('async (doc, spec) => {'
+                  'if (!(doc === document && location.href === spec.documentUrl)) return null;'
+                  'const reply = await (' + CORETAX_BROWSER_REQUEST + ')(spec);'
+                  'return doc === document && location.href === spec.documentUrl ? reply : null;}')
+            reply = self._masa_document.evaluate(js, {
+                'documentUrl': self._bound_url, 'origin': ORIGIN, 'method': 'POST',
+                'path': urlparse(endpoint).path, 'body': body, 'rawResponse': True,
+                'tokenPrefix': CORETAX_SESSION_PREFIX,
+                'timeoutMs': min(8000, remaining), 'maxChars': 4 * 1024 * 1024})
+            self._cancel(check_cancel)
+            self._verify_binding()
+            if isinstance(reply, dict) and reply.get('status') in (401, 403):
+                self._reason('authorization-rejected')
+                gate = 'page_auth'
+                return False
+            if not isinstance(reply, dict) or reply.get('status') != 200 or not isinstance(reply.get('raw'), str):
+                return False
+            gate = 'packet'
+            packet = self._l3b_take_packet(endpoint, body, 'POST',
+                                           min(deadline, time.monotonic() + 8),
+                                           check_cancel, after=before)
+            if packet is None:
+                if time.monotonic() >= deadline:
+                    gate = 'budget'
+                return False
+            if packet != reply['raw'].encode('utf-8'):
+                raise JsonSafetyError('Direct Masa single response contradicts original bytes')
+            gate = 'verified'
+            return True
+        except PlaywrightError:
+            gate = 'driver_error'
+            self._cancel(check_cancel)
+            self._verify_binding()
+            return False
+        finally:
+            self._masa_last_gate = gate
+            diagnostics.record(
+                'masa.direct_single_acquisition',
+                status='COMPLETE' if gate == 'verified' else 'PARTIAL',
+                masa_direct_gate=gate,
+                masa_direct_role={'PPN': 'ppn', 'PPh Unifikasi': 'unifikasi',
+                                  'PPh Pasal 21/26': 'pph21'}.get(
+                                      getattr(self, '_masa_tax', None), 'unresolved'),
+                duration_ms=(time.monotonic() - started) * 1000)
 
     def _record_masa_direct_result(self, endpoint, pages, total):
         attempt_pages = getattr(self, '_masa_direct_attempt_pages', None)

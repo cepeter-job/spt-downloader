@@ -280,6 +280,14 @@ def _masa_ignored_sequences(capture, endpoint):
     return ignored
 
 
+def _acquire_single(capture, endpoint, body, identity, check_cancel):
+    acquire = getattr(capture, 'acquire_masa_single', None)
+    if not callable(acquire):
+        return False
+    deadline = time.monotonic() + _MASA_GRID_BUDGET_SECONDS
+    return acquire(endpoint, body, identity, check_cancel, deadline) is True
+
+
 def _gate(name):
     """Record which strict gate refused native coverage (fixed enum only)."""
     return record_gate('masa.observer_gate', 'masa_observer_gate', name)
@@ -491,16 +499,34 @@ def observe_masa_forms(page, record, scope, capture, *, max_pages=1000, check_ca
                     # C initializes a separate footer request whose callback
                     # overrides both C and Induk totals. A grid is not its source.
                     footer_endpoint = endpoint + '/footer'
-                    requests = _requests(_observations(capture, record, scope),
-                        footer_endpoint, record['record_id'], identity='ReturnSheetRecordId')
+                    try:
+                        requests = _requests(_observations(capture, record, scope),
+                            footer_endpoint, record['record_id'], identity='ReturnSheetRecordId')
+                    except _MasaBindingUnavailable:
+                        if not _acquire_single(capture, footer_endpoint,
+                                {'ReturnSheetRecordId': record['record_id'], 'IsNormalVAT': True},
+                                'ReturnSheetRecordId', check_cancel):
+                            raise
+                        requests = _requests(_observations(capture, record, scope),
+                            footer_endpoint, record['record_id'], identity='ReturnSheetRecordId')
                     if any(item['request_json'].get('IsNormalVAT') is not True for item in requests):
                         return _gate('reference')
                     table_binding['footer_source'] = {'endpoint': footer_endpoint, 'requests': requests}
                 binding['tables'].append(table_binding)
             if name == 'INDUK':
                 endpoint = ORIGIN + '/returnsheet/api/prefillreturnsheet/' + ('nvat' if tax == 'PPN' else 'withholding-tax')
-                binding['primary'] = {'endpoint': endpoint, 'requests': _requests(
-                    _observations(capture, record, scope), endpoint, record['record_id'])}
+                try:
+                    primary_requests = _requests(
+                        _observations(capture, record, scope), endpoint, record['record_id'])
+                except _MasaBindingUnavailable:
+                    from coretax_json_capture import _masa_primary_body
+                    body = _masa_primary_body(tax, record['record_id'])
+                    if body is None or not _acquire_single(
+                            capture, endpoint, body, 'RecordId', check_cancel):
+                        raise
+                    primary_requests = _requests(
+                        _observations(capture, record, scope), endpoint, record['record_id'])
+                binding['primary'] = {'endpoint': endpoint, 'requests': primary_requests}
             forms.append(binding)
         if tax == 'PPh Unifikasi':
             from coretax_json import UNIFIKASI_REFERENCE_URL

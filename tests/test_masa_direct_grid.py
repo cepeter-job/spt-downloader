@@ -2780,6 +2780,82 @@ def _protocol_capture_fake(defect, endpoint, route, obs, reasons, masa_reports,
     'rows-drift', 'inventory-method', 'inventory-frame', 'inventory-status', 'grouped-marker',
     'failed-seed', 'pre-reentry-replacement', 'payload-stop', 'seed-plan-stop',
 ])
+@pytest.mark.parametrize('defect', [
+    'ok', 'disabled', 'no-document', 'no-sw-policy', 'identity', 'non-str-identity',
+    'guard', 'http-error', 'auth-401', 'direct-missing', 'bytes', 'driver-error',
+    'driver-stop', 'prior-result', 'prior-reason', 'deadline',
+])
+def test_acquire_masa_single_protocol_refusals_and_original_byte_gate(tmp_path, defect):
+    """One reviewed POST; custody needs byte-identical observer packet."""
+    endpoint = ORIGIN + '/returnsheet/api/prefillreturnsheet/nvat'
+    body = {'RecordId': FOREIGN if defect == 'identity' else (7 if defect == 'non-str-identity' else RECORD),
+            'OnManualClick': False}
+    raw_packet = b'{"IsSuccessful":true,"Payload":{"x":1}}'
+    counters = {'dispatch': 0, 'guard': 0}
+
+    def evaluate(js, spec):
+        if 'documentUrl' not in spec:
+            counters['guard'] += 1
+            return defect != 'guard'
+        counters['dispatch'] += 1
+        if defect == 'driver-error':
+            raise PlaywrightError('synthetic driver failure')
+        if defect == 'auth-401':
+            return {'status': 401}
+        if defect == 'http-error':
+            return {'status': 503}
+        assert spec['body'] == body
+        return {'status': 200, 'raw': raw_packet.decode() + (' ' if defect == 'bytes' else '')}
+
+    def take(url, q, method, deadline, check_cancel, *, after):
+        if defect == 'direct-missing':
+            return None
+        return raw_packet
+
+    def stop(*args):
+        if defect == 'driver-stop' and counters['dispatch']:
+            raise KeyboardInterrupt
+
+    page = SimpleNamespace(wait_for_timeout=lambda ms: None)
+    fake = SimpleNamespace(
+        masa_api_first=defect != 'disabled',
+        _result={} if defect == 'prior-result' else None,
+        _reasons=['prior'] if defect == 'prior-reason' else [],
+        _bound_url=MASA_FRAME,
+        record_id=RECORD,
+        _bound=page,
+        _masa_tax='PPN',
+        context=SimpleNamespace(_spt_financial_route_policy=None if defect == 'no-sw-policy' else 'service_workers_blocked'),
+        _masa_document=None if defect == 'no-document' else SimpleNamespace(evaluate=evaluate),
+        _seen=0,
+        _verify_binding=lambda: None,
+        _cancel=stop,
+        _l3b_take_packet=take,
+        _reason=lambda reason: fake._reasons.append(reason),
+    )
+
+    def acquire():
+        return DetailJsonCapture.acquire_masa_single(
+            fake, endpoint, body, 'RecordId', None,
+            time.monotonic() + (-1 if defect == 'deadline' else 30))
+
+    with diagnostics.session(tmp_path / 'diag', 'worker') as log:
+        if defect == 'driver-stop':
+            with pytest.raises(KeyboardInterrupt):
+                acquire()
+        elif defect == 'bytes':
+            with pytest.raises(JsonSafetyError):
+                acquire()
+        else:
+            acquired = acquire()
+            assert acquired is (defect == 'ok'), defect
+            if defect == 'ok':
+                assert counters == {'dispatch': 1, 'guard': 1}
+            if defect == 'auth-401':
+                assert fake._reasons == ['authorization-rejected']
+        entries = list(log)
+
+
 def test_acquire_masa_grid_protocol_refusals_and_original_byte_gate(monkeypatch, tmp_path, defect):
     """Fast protocol doubles cover every refusal boundary of acquire_masa_grid."""
     record = selected('PPN')
