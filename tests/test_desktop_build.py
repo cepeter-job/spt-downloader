@@ -60,6 +60,7 @@ def test_packaging_embeds_discovered_qss(tmp_path):
 @pytest.mark.parametrize('filename,qss,problem', [
     ('Forest Green.qss', 'QLabel {}', 'theme filename'),
     ('forest-green.qss', '/* base: red */\nQLabel {}', 'base must be light or dark'),
+    ('empty-base.qss', '/* base: */\nQLabel {}', 'base must be light or dark'),
 ])
 def test_invalid_qss_metadata_fails_theme_discovery(tmp_path, filename, qss, problem):
     from spt_desktop.ui_style import discover_themes
@@ -69,6 +70,70 @@ def test_invalid_qss_metadata_fails_theme_discovery(tmp_path, filename, qss, pro
     (tmp_path / filename).write_text(qss, encoding='utf-8')
     with pytest.raises(ValueError, match=problem):
         discover_themes(tmp_path)
+
+
+@pytest.mark.parametrize(('header', 'base'), [
+    ('/* base: dark */', 'dark'),
+    (' \n\t/* BASE: DARK */', 'dark'),
+    ('/*base:dark*/', 'dark'),
+    ('/* base :\n\t dark   */', 'dark'),
+    ('/* baſe: dark */', 'dark'),  # U+017F case-folds to ASCII "s"
+])
+def test_theme_discovery_reads_supported_base_headers(tmp_path, header, base):
+    from spt_desktop.ui_style import discover_themes
+
+    body = 'QPushButton { color: #abc123; }'
+    (tmp_path / 'light.qss').write_text('/* base: light */', encoding='utf-8')
+    (tmp_path / 'dark.qss').write_text('/* base: dark */', encoding='utf-8')
+    (tmp_path / 'custom.qss').write_text(f'{header}\n{body}\n', encoding='utf-8')
+
+    themes = discover_themes(tmp_path)
+
+    assert themes['custom'] == (base, body)
+
+
+@pytest.mark.parametrize('stylesheet', [
+    'base: dark */\nQLabel {}',
+    '/* theme: dark */\nQLabel {}',
+    '/* base dark */\nQLabel {}',
+    '/* base: dark\nQLabel {}',
+    '/* base: dark * extra */\nQLabel {}',
+])
+def test_theme_discovery_keeps_malformed_headers_as_light_literal_qss(tmp_path, stylesheet):
+    from spt_desktop.ui_style import discover_themes
+
+    (tmp_path / 'light.qss').write_text('/* base: light */', encoding='utf-8')
+    (tmp_path / 'dark.qss').write_text('/* base: dark */', encoding='utf-8')
+    (tmp_path / 'custom.qss').write_text(stylesheet, encoding='utf-8')
+
+    themes = discover_themes(tmp_path)
+
+    assert themes['custom'] == ('light', stylesheet.strip())
+
+
+def test_theme_discovery_preserves_inline_stylesheet_after_header(tmp_path):
+    from spt_desktop.ui_style import discover_themes
+
+    (tmp_path / 'light.qss').write_text('/* base: light */', encoding='utf-8')
+    (tmp_path / 'dark.qss').write_text('/* base: dark */', encoding='utf-8')
+    (tmp_path / 'custom.qss').write_text('/* base: dark */QLabel {}', encoding='utf-8')
+
+    themes = discover_themes(tmp_path)
+
+    assert themes['custom'] == ('dark', 'QLabel {}')
+
+
+def test_theme_discovery_handles_backtracking_shaped_malformed_header(tmp_path):
+    from spt_desktop.ui_style import discover_themes
+
+    stylesheet = '/* base:' + ' ' * 1000 + 'a' * 1000 + '*not-slash'
+    (tmp_path / 'light.qss').write_text('/* base: light */', encoding='utf-8')
+    (tmp_path / 'dark.qss').write_text('/* base: dark */', encoding='utf-8')
+    (tmp_path / 'custom.qss').write_text(stylesheet, encoding='utf-8')
+
+    themes = discover_themes(tmp_path)
+
+    assert themes['custom'] == ('light', stylesheet)
 
 
 @pytest.mark.parametrize('repository,event,ref,enabled', [
