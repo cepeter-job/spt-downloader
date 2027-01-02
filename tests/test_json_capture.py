@@ -89,6 +89,27 @@ def stored(folder, result):
     return json.loads((folder / manifest).read_text(encoding='utf-8'))
 
 
+def _capture_embedded_text(tmp_path, text, *, prepare=None):
+    module = capture_module()
+    if prepare is not None:
+        prepare(module)
+    context = Context()
+    page = Page(context, DETAIL_URL)
+    raw = json.dumps({'Payload': {'CurrentFormData': text}}).encode('utf-8')
+    with new_capture(module, context, page, tmp_path) as capture:
+        exchange(context, page, raw=raw)
+        capture.bind_detail_page(page)
+        return raw, capture.drain()
+
+
+def _assert_rejected_without_payload(tmp_path, result, reason, marker):
+    assert not result['responses'] and reason in result['reasons']
+    assert result['complete'] is False
+    files = [p for p in tmp_path.rglob('*') if p.is_file()]
+    assert files and all(marker not in p.read_bytes() for p in files)
+    assert not list(tmp_path.rglob('response-*.json'))
+
+
 def test_completed_body_is_read_only_during_drain_and_saved_byte_for_byte(tmp_path):
     module = capture_module()
     context, page = Context(), None
@@ -343,18 +364,11 @@ def test_secret_bearing_outer_or_embedded_json_is_rejected_whole_not_redacted(tm
     '[Catatan]', '{bukan json', '"kutipan', '[Catatan tanpa JSON]',
 ])
 def test_plain_text_with_json_delimiters_is_captured_without_false_privacy_refusal(tmp_path, text):
-    module = capture_module()
-    context = Context()
-    page = Page(context, DETAIL_URL)
-    raw = json.dumps({'Payload': {'CurrentFormData': text}}).encode('utf-8')
-    with new_capture(module, context, page, tmp_path) as capture:
-        exchange(context, page, raw=raw)
-        capture.bind_detail_page(page)
-        result = capture.drain()
-        assert result['complete'] is True
-        saved = stored(tmp_path, result)
-        assert saved['counts']['accepted'] == 1
-        assert (tmp_path / saved['responses'][0]['relative_path']).read_bytes() == raw
+    raw, result = _capture_embedded_text(tmp_path, text)
+    assert result['complete'] is True
+    saved = stored(tmp_path, result)
+    assert saved['counts']['accepted'] == 1
+    assert (tmp_path / saved['responses'][0]['relative_path']).read_bytes() == raw
 
 
 @pytest.mark.parametrize('text', [
@@ -368,18 +382,8 @@ def test_plain_text_with_json_delimiters_is_captured_without_false_privacy_refus
     '{pa\\u017f\\u017fword: "fixture-sensitive-marker"}',
 ])
 def test_secret_property_in_malformed_embedded_text_is_still_rejected(tmp_path, text):
-    module = capture_module()
-    context = Context()
-    page = Page(context, DETAIL_URL)
-    raw = json.dumps({'Payload': {'CurrentFormData': text}}).encode('utf-8')
-    with new_capture(module, context, page, tmp_path) as capture:
-        exchange(context, page, raw=raw)
-        capture.bind_detail_page(page)
-        result = capture.drain()
-        assert not result['responses'] and 'secret-body' in result['reasons']
-        assert result['complete'] is False
-    files = [p for p in tmp_path.rglob('*') if p.is_file()]
-    assert files and all(b'fixture-sensitive-marker' not in p.read_bytes() for p in files)
+    _, result = _capture_embedded_text(tmp_path, text)
+    _assert_rejected_without_payload(tmp_path, result, 'secret-body', b'fixture-sensitive-marker')
 
 
 @pytest.mark.parametrize('text', [
@@ -387,15 +391,9 @@ def test_secret_property_in_malformed_embedded_text_is_still_rejected(tmp_path, 
     '{field\\u003a 12', '{field\\x3a 12',
 ])
 def test_ambiguous_structured_plain_text_is_refused(tmp_path, text):
-    module = capture_module()
-    context = Context()
-    page = Page(context, DETAIL_URL)
-    raw = json.dumps({'Payload': {'CurrentFormData': text}}).encode('utf-8')
-    with new_capture(module, context, page, tmp_path) as capture:
-        exchange(context, page, raw=raw)
-        capture.bind_detail_page(page)
-        result = capture.drain()
-        assert not result['responses'] and result['complete'] is False
+    _, result = _capture_embedded_text(tmp_path, text)
+    assert not result['responses'] and 'secret-body' in result['reasons']
+    assert result['complete'] is False
     assert not list(tmp_path.rglob('response-*.json'))
 
 
@@ -405,61 +403,31 @@ def test_ambiguous_structured_plain_text_is_refused(tmp_path, text):
     '{"a": "fixture-sensitive-marker", "b": Infinity}',
 ])
 def test_embedded_json_strict_policy_failure_rejects_whole_capture(tmp_path, text):
-    module = capture_module()
-    context = Context()
-    page = Page(context, DETAIL_URL)
-    raw = json.dumps({'Payload': {'CurrentFormData': text}}).encode('utf-8')
-    with new_capture(module, context, page, tmp_path) as capture:
-        exchange(context, page, raw=raw)
-        capture.bind_detail_page(page)
-        result = capture.drain()
-        assert not result['responses'] and 'invalid-json' in result['reasons']
-        assert result['complete'] is False
-    files = [p for p in tmp_path.rglob('*') if p.is_file()]
-    assert files and all(b'fixture-sensitive-marker' not in p.read_bytes() for p in files)
-    assert not list(tmp_path.rglob('response-*.json'))
+    _, result = _capture_embedded_text(tmp_path, text)
+    _assert_rejected_without_payload(tmp_path, result, 'invalid-json', b'fixture-sensitive-marker')
 
 
 def test_embedded_json_decoder_failure_rejects_whole_capture(tmp_path, monkeypatch):
-    module = capture_module()
-    context = Context()
-    page = Page(context, DETAIL_URL)
     text = '{"decoder": "fixture-sensitive-marker"}'
-    decode = module._json
 
-    def fail_embedded(value):
-        if value == text:
-            raise RecursionError('fixture-private-decoder-error')
-        return decode(value)
+    def prepare(module):
+        decode = module._json
 
-    monkeypatch.setattr(module, '_json', fail_embedded)
-    raw = json.dumps({'Payload': {'CurrentFormData': text}}).encode('utf-8')
-    with new_capture(module, context, page, tmp_path) as capture:
-        exchange(context, page, raw=raw)
-        capture.bind_detail_page(page)
-        result = capture.drain()
-        assert not result['responses'] and 'invalid-json' in result['reasons']
-        assert result['complete'] is False
-    files = [p for p in tmp_path.rglob('*') if p.is_file()]
-    assert files and all(b'fixture-sensitive-marker' not in p.read_bytes() for p in files)
-    assert not list(tmp_path.rglob('response-*.json'))
+        def fail_embedded(value):
+            if value == text:
+                raise RecursionError('fixture-private-decoder-error')
+            return decode(value)
+
+        monkeypatch.setattr(module, '_json', fail_embedded)
+
+    _, result = _capture_embedded_text(tmp_path, text, prepare=prepare)
+    _assert_rejected_without_payload(tmp_path, result, 'invalid-json', b'fixture-sensitive-marker')
 
 
 def test_normalization_budget_exhaustion_rejects_capture_without_persisting_payload(tmp_path):
-    module = capture_module()
-    context = Context()
-    page = Page(context, DETAIL_URL)
     text = '{' + '\\' * 64 + ' fixture-sensitive-marker'
-    raw = json.dumps({'Payload': {'CurrentFormData': text}}).encode('utf-8')
-    with new_capture(module, context, page, tmp_path) as capture:
-        exchange(context, page, raw=raw)
-        capture.bind_detail_page(page)
-        result = capture.drain()
-        assert not result['responses'] and 'secret-body' in result['reasons']
-        assert result['complete'] is False
-    files = [p for p in tmp_path.rglob('*') if p.is_file()]
-    assert files and all(b'fixture-sensitive-marker' not in p.read_bytes() for p in files)
-    assert not list(tmp_path.rglob('response-*.json'))
+    _, result = _capture_embedded_text(tmp_path, text)
+    _assert_rejected_without_payload(tmp_path, result, 'secret-body', b'fixture-sensitive-marker')
 
 
 def test_deeply_nested_json_is_inspected_without_depth_refusal(tmp_path):
