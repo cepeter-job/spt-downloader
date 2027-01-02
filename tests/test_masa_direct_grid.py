@@ -554,6 +554,10 @@ def test_ppn_direct_acquires_only_missing_offsets_and_matches_passive_workbook(
         assert detail_event['masa_direct_total'] == sum(event['total'] for event in events)
         a2_event = next(e for e in events if e['table_ordinal'] == 2)
         assert a2_event['pages'] == expected_pages and a2_event['total'] == total
+        probe_outcome = 'adopted' if (total, size, seed_first) == (25, 10, 0) else 'skipped'
+        final_size = 100 if probe_outcome == 'adopted' else size
+        assert (a2_event['masa_seed_page_size'], a2_event['masa_final_page_size'],
+                a2_event['masa_page_size_probe']) == (size, final_size, probe_outcome)
 
         if (total, size, seed_first) in ((25, 10, 0), (12, 10, 10)):
             passive_dir = tmp_path / 'passive'
@@ -669,6 +673,8 @@ def test_ppn_direct_probe_rows100_multipage_matches_passive_workbook(
         a2_event = next(event for event in events if event['table_ordinal'] == 2)
         assert a2_event['pages'] == 2 and a2_event['total'] == 115
         assert a2_event['status'] == 'COMPLETE' and a2_event['masa_direct_gate'] == 'verified'
+        assert (a2_event['masa_seed_page_size'], a2_event['masa_final_page_size'],
+                a2_event['masa_page_size_probe']) == (10, 100, 'adopted')
     finally:
         direct.context.close()
         passive.context.close()
@@ -727,6 +733,8 @@ def test_ppn_direct_probe_rejection_falls_back_to_seed_size(
                   if row['event'] == 'masa.ppn_direct_acquisition']
         a2_event = next(event for event in events if event['table_ordinal'] == 2)
         assert a2_event['pages'] == 3 and a2_event['total'] == 25
+        assert (a2_event['masa_seed_page_size'], a2_event['masa_final_page_size'],
+                a2_event['masa_page_size_probe']) == (10, 10, 'rejected')
         assert a2_event['status'] == 'COMPLETE' and a2_event['masa_direct_gate'] == 'verified'
     finally:
         fixture.context.close()
@@ -813,7 +821,8 @@ def test_masa_ppn_probe_helpers_and_rejection_guards(monkeypatch):
         fake, ORIGIN + '/returnsheet/api/loadndvat/la2-grid', seed, seed_raw, 25, 50,
         True, RECORD, 1, {'table': 'synthetic'}, lambda: True,
         lambda *args: pytest.fail('budget-refused probe must not dispatch'),
-        time.monotonic() + 30, None, lambda value: None) == (seed, seed_plan, seed_plan)
+        time.monotonic() + 30, None, lambda value: None) == (
+            seed, seed_plan, seed_plan, (10, 10, 'skipped'))
     fake._seen, fake._limits, fake._masa_ignored_pages = 0, {'responses': 10}, {}
     offset_seed = {**seed, 'First': 10}
     offset_plan = _masa_plan(fake, offset_seed, 25, 10, 50)
@@ -822,14 +831,15 @@ def test_masa_ppn_probe_helpers_and_rejection_guards(monkeypatch):
         True, RECORD, 1, {'table': 'synthetic'}, lambda: True,
         lambda *args: pytest.fail('non-zero seed must not probe'),
         time.monotonic() + 30, None, lambda value: None) == (
-            offset_seed, offset_plan, offset_plan)
+            offset_seed, offset_plan, offset_plan, (10, 10, 'skipped'))
     endpoint = ppn_endpoint
     probe_plan = _masa_plan(fake, probe, 25, 100, 50, extra=1)
     original_probe = _masa_probe
-    for outcome, sequence, expected in [
-        ('adopted', None, (probe, probe_plan, [seed, *probe_plan])),
-        ('rejected', 7, (seed, seed_plan, [seed, probe, *seed_plan[1:]])),
-        ('rejected', None, None),
+    for outcome, sequence, expected, expected_size in [
+        ('adopted', None, (probe, probe_plan, [seed, *probe_plan]), (10, 100, 'adopted')),
+        ('rejected', 7, (seed, seed_plan, [seed, probe, *seed_plan[1:]]), (10, 10, 'rejected')),
+        ('rejected', None, None, (10, 10, 'rejected')),
+        ('stop', None, None, (10, 10, 'stopped')),
     ]:
         fake._masa_ignored_pages = {}
         monkeypatch.setattr('coretax_json_capture._masa_probe',
@@ -838,7 +848,12 @@ def test_masa_ppn_probe_helpers_and_rejection_guards(monkeypatch):
             fake, endpoint, seed, seed_raw, 25, 50, True, RECORD, 3,
             {'table': 'synthetic'}, lambda: True, lambda *args: None,
             time.monotonic() + 30, None, lambda value: None)
-        assert result == expected
+        if outcome == 'stop':
+            assert result == (None, None, None, expected_size)
+        elif expected is None:
+            assert result is None
+        else:
+            assert result == (*expected, expected_size)
         if outcome == 'adopted':
             assert fake._masa_ignored_pages == {endpoint: {3}}
         elif sequence is not None:
@@ -890,8 +905,13 @@ def test_masa_ppn_probe_helpers_and_rejection_guards(monkeypatch):
                          'request_json': probe, 'status': 200})
     assert run_probe({'status': 200, 'raw': wire(probe_rows[:5]).decode()}) == ('rejected', 1)
     from spt_desktop.diagnostics import _safe_fields
-    assert _safe_fields({'masa_direct_gate': 'page_size_probe'}) == {
-        'masa_direct_gate': 'page_size_probe'}
+    assert _safe_fields({'masa_direct_gate': 'page_size_probe',
+                         'masa_page_size_probe': 'adopted',
+                         'masa_seed_page_size': 10,
+                         'masa_final_page_size': 100}) == {
+        'masa_direct_gate': 'page_size_probe', 'masa_page_size_probe': 'adopted',
+        'masa_seed_page_size': 10, 'masa_final_page_size': 100}
+    assert _safe_fields({'masa_page_size_probe': 'unknown'}) == {}
 
 
 def test_ppn_direct_probe_rejected_sequence_is_excluded_from_pages():
@@ -1059,7 +1079,7 @@ def test_masa_unifikasi_probe_helpers_and_rejection_guards(monkeypatch):
         fake, endpoint, seed, seed_raw, 25, 50, False, RECORD, 3,
         {'table': 'synthetic'}, lambda: True, lambda *args: None,
         time.monotonic() + 30, None, lambda value: None) == (
-            probe, probe_plan, [seed, *probe_plan])
+            probe, probe_plan, [seed, *probe_plan], (10, 100, 'adopted'))
     assert calls == [(endpoint, probe)]
     assert fake._masa_ignored_pages == {endpoint: {3}}
 
@@ -1069,7 +1089,7 @@ def test_masa_unifikasi_probe_helpers_and_rejection_guards(monkeypatch):
         fake, pph21_endpoint, seed, seed_raw, 25, 50, False, RECORD, 3,
         {'table': 'synthetic'}, lambda: True, lambda *args: None,
         time.monotonic() + 30, None, lambda value: None) == (
-            probe, probe_plan, [seed, *probe_plan])
+            probe, probe_plan, [seed, *probe_plan], (10, 100, 'adopted'))
     assert calls == [(pph21_endpoint, probe)]
     assert fake._masa_ignored_pages == {pph21_endpoint: {3}}
 
@@ -1081,7 +1101,7 @@ def test_masa_unifikasi_probe_helpers_and_rejection_guards(monkeypatch):
         fake, ORIGIN + '/returnsheet/api/loadndvat/la2-grid', seed, seed_raw, 25, 50, False, RECORD, 3,
         {'table': 'synthetic'}, lambda: True, lambda *args: None,
         time.monotonic() + 30, None, lambda value: None) == (
-            seed, seed_plan, seed_plan)
+            seed, seed_plan, seed_plan, (10, 10, 'skipped'))
 
     reasons, gates = [], []
     capture = SimpleNamespace(
