@@ -7,7 +7,6 @@ from decimal import Decimal
 from hashlib import sha256
 from itertools import islice
 
-from coretax_contract_literals import TAXPAYER_AGGREGATE_FIELD
 import coretax_corporate_projection as _core
 from coretax_corporate_projection_base import (
     _corporate_contract_digest,
@@ -15,13 +14,13 @@ from coretax_corporate_projection_base import (
     _l3_digest_add,
     _l3_stream_digest,
     bind_form_codes,
+    require_submitted_lifecycle,
 )
 from coretax_corporate_projection_l11c import _project_corporate_catalog
 from coretax_json import (
     CORPORATE_L3_FOOTER_URL,
     CORPORATE_L3_GRID_URL,
     CORPORATE_L3_REFERENCE_URLS,
-    ORIGIN,
     JsonSafetyError,
     _UnsupportedMetadata,
     _corporate_integer,
@@ -109,20 +108,11 @@ def _apply_l3(binding, section, observed_forms, *, root, payload, record, event,
             or proof['route'] != event['frame_url'] or binding.get('paths') != [[_L3_ROOT]]
             or binding.get('grids', []) or event.get('component_lifetime') is None):
         raise _UnsupportedMetadata('unverified_corporate_l3_semantic_binding')
-    fields = record.get('source_fields', {})
-    route = ORIGIN + '/returnsheets/id-ID/corporate-income-tax-return/' + '/'.join(
-        str(value) for value in (fields.get(TAXPAYER_AGGREGATE_FIELD), record['record_id'],
-                                fields.get('TaxTypeCode'), fields.get('AggregateIdentifier'))) + '?view=true'
-    literal = record.get('meta', {}).get('Model SPT')
-    model = ('NORMAL' if literal == 'Normal' else 'AMENDMENT'
-             if isinstance(literal, str) and re.fullmatch(r'Amendment [0-9]{3}', literal) else None)
-    main = root.get('MainFormData')
-    if (proof['route'] != route or record.get('source_status') != 'SPT Dilaporkan'
-            or payload.get('ReturnSheetStatusCode') != 'SUBMITTED' or model is None
-            or payload.get('ReturnSheetModel') != model or fields.get('ReturnSheetModel') != literal
-            or 'Induk' not in [f['name'] for f in observed_forms[:observed_forms.index(binding)]]
-            or not _current_induk_visibility(payload, main, 'IsIncomeTaxOverseas', proof)):
-        raise _UnsupportedMetadata('unverified_corporate_l3_submitted_lifecycle')
+    lifecycle_code = 'unverified_corporate_l3_submitted_lifecycle'
+    main, fields = require_submitted_lifecycle(
+        record, payload, root, proof, binding, observed_forms, code=lifecycle_code)
+    if not _current_induk_visibility(payload, main, 'IsIncomeTaxOverseas', proof):
+        raise _UnsupportedMetadata(lifecycle_code)
     if 'PreviousFormData' not in payload:
         raise _UnsupportedMetadata('missing_corporate_l3_previous_encoding')
     previous = payload['PreviousFormData']

@@ -115,14 +115,9 @@ def test_read_credential_username_only_wipes_legacy_blob_before_free(monkeypatch
     assert bytes(blob) == b'\x00\x00\x00\x00'
 
 
-def test_read_credential_rejects_odd_size_but_wipes_and_frees(monkeypatch):
-    credentials = module()
-    target = 'SPTDownloader:login:' + ORIGIN
-    blob = (ctypes.c_ubyte * 3)(*b'abc')
-    credential = credentials._Credential()
-    credential.UserName = 'synthetic-user'
-    credential.CredentialBlobSize = 3
-    credential.CredentialBlob = blob
+def _track_credential_read(monkeypatch, credential):
+    from spt_desktop import credentials
+
     freed = []
     memset_calls = []
     original_memset = credentials.ctypes.memset
@@ -141,6 +136,18 @@ def test_read_credential_rejects_odd_size_but_wipes_and_frees(monkeypatch):
 
     monkeypatch.setattr(credentials, '_api', lambda: FakeApi())
     monkeypatch.setattr(credentials.ctypes, 'memset', tracked_memset)
+    return freed, memset_calls
+
+
+def test_read_credential_rejects_odd_size_but_wipes_and_frees(monkeypatch):
+    credentials = module()
+    target = 'SPTDownloader:login:' + ORIGIN
+    blob = (ctypes.c_ubyte * 3)(*b'abc')
+    credential = credentials._Credential()
+    credential.UserName = 'synthetic-user'
+    credential.CredentialBlobSize = 3
+    credential.CredentialBlob = blob
+    freed, memset_calls = _track_credential_read(monkeypatch, credential)
     with pytest.raises(OSError, match='invalid'):
         credentials._read_credential(target)
     assert len(memset_calls) == 1
@@ -158,24 +165,7 @@ def test_read_credential_oversize_blob_is_released_without_memset(monkeypatch):
     credential.UserName = 'synthetic-user'
     credential.CredentialBlobSize = size
     credential.CredentialBlob = blob
-    freed = []
-    memset_calls = []
-    original_memset = credentials.ctypes.memset
-
-    class FakeApi:
-        def CredReadW(self, read_target, kind, flags, out):
-            out._obj.contents = credential
-            return 1
-
-        def CredFree(self, pointer):
-            freed.append(pointer)
-
-    def tracked_memset(destination, value, count):
-        memset_calls.append((destination, value, count))
-        return original_memset(destination, value, count)
-
-    monkeypatch.setattr(credentials, '_api', lambda: FakeApi())
-    monkeypatch.setattr(credentials.ctypes, 'memset', tracked_memset)
+    freed, memset_calls = _track_credential_read(monkeypatch, credential)
     with pytest.raises(OSError, match='invalid'):
         credentials._read_credential(target)
     assert memset_calls == []
@@ -191,24 +181,7 @@ def test_read_credential_zero_size_blob_skips_memset_and_releases(monkeypatch):
     credential.UserName = 'synthetic-user'
     credential.CredentialBlobSize = 0
     credential.CredentialBlob = blob
-    freed = []
-    memset_calls = []
-    original_memset = credentials.ctypes.memset
-
-    class FakeApi:
-        def CredReadW(self, read_target, kind, flags, out):
-            out._obj.contents = credential
-            return 1
-
-        def CredFree(self, pointer):
-            freed.append(pointer)
-
-    def tracked_memset(destination, value, count):
-        memset_calls.append((destination, value, count))
-        return original_memset(destination, value, count)
-
-    monkeypatch.setattr(credentials, '_api', lambda: FakeApi())
-    monkeypatch.setattr(credentials.ctypes, 'memset', tracked_memset)
+    freed, memset_calls = _track_credential_read(monkeypatch, credential)
     username, data = credentials._read_credential(target, read_blob=False)
     assert username == 'synthetic-user'
     assert data == b''
@@ -223,24 +196,7 @@ def test_read_credential_null_blob_skips_memset_and_releases(monkeypatch):
     credential.UserName = 'synthetic-user'
     credential.CredentialBlobSize = 0
     credential.CredentialBlob = None
-    freed = []
-    memset_calls = []
-    original_memset = credentials.ctypes.memset
-
-    class FakeApi:
-        def CredReadW(self, read_target, kind, flags, out):
-            out._obj.contents = credential
-            return 1
-
-        def CredFree(self, pointer):
-            freed.append(pointer)
-
-    def tracked_memset(destination, value, count):
-        memset_calls.append((destination, value, count))
-        return original_memset(destination, value, count)
-
-    monkeypatch.setattr(credentials, '_api', lambda: FakeApi())
-    monkeypatch.setattr(credentials.ctypes, 'memset', tracked_memset)
+    freed, memset_calls = _track_credential_read(monkeypatch, credential)
     username, data = credentials._read_credential(target, read_blob=False)
     assert username == 'synthetic-user'
     assert data == b''

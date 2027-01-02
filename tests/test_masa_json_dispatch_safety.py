@@ -144,12 +144,7 @@ def test_safe_masa_without_projection_still_uses_dom_and_reports_native_ineligib
     assert len(audit['json']['events']) == 1
 
 
-@pytest.mark.parametrize('tax', ['PPN', 'PPh Unifikasi'])
-def test_binding_lost_manifest_never_falls_back_even_at_matching_url(monkeypatch, tax):
-    # Binding loss voids custody. Even an open page back at the matching
-    # URL does not prove the original selected document is still bound, so
-    # DOM is refused: PARTIAL with used='none', no capture_detail call.
-    # Safe accepted packets still ran negative validation on the way here.
+def _assert_binding_loss_refuses_dom(monkeypatch, tax, page):
     manifest = {'complete': False, 'reasons': ['binding-lost']}
     calls = []
     def dom(*args, **kwargs):
@@ -158,7 +153,7 @@ def test_binding_lost_manifest_never_falls_back_even_at_matching_url(monkeypatch
                 'attachments': [], 'errors': []}
     monkeypatch.setattr(browser, 'capture_detail', dom)
     events = _detail_source_events(monkeypatch)
-    result = browser._hybrid_detail(_Page(_valid_detail_url(tax)), selected(tax), SCOPE,
+    result = browser._hybrid_detail(page, selected(tax), SCOPE,
                                     None, Capture([packet(tax)], manifest=manifest), 10, None)
     assert calls == []
     assert result['capture_complete'] is False
@@ -173,27 +168,19 @@ def test_binding_lost_manifest_never_falls_back_even_at_matching_url(monkeypatch
 
 
 @pytest.mark.parametrize('tax', ['PPN', 'PPh Unifikasi'])
+def test_binding_lost_manifest_never_falls_back_even_at_matching_url(monkeypatch, tax):
+    # Binding loss voids custody. Even an open page back at the matching
+    # URL does not prove the original selected document is still bound, so
+    # DOM is refused: PARTIAL with used='none', no capture_detail call.
+    # Safe accepted packets still ran negative validation on the way here.
+    _assert_binding_loss_refuses_dom(monkeypatch, tax, _Page(_valid_detail_url(tax)))
+
+
+@pytest.mark.parametrize('tax', ['PPN', 'PPh Unifikasi'])
 def test_binding_lost_manifest_never_reads_dom_of_foreign_page(monkeypatch, tax):
     # Same-page re-navigation to another return must never be captured as
     # the selected record: per-record partial, no DOM call.
-    manifest = {'complete': False, 'reasons': ['binding-lost']}
-    calls = []
-    def dom(*args, **kwargs):
-        calls.append('dom')
-        return {'sections': [{'name': 'DOM SENTINEL'}], 'capture_complete': True,
-                'attachments': [], 'errors': []}
-    monkeypatch.setattr(browser, 'capture_detail', dom)
-    events = _detail_source_events(monkeypatch)
-    result = browser._hybrid_detail(_Page(_foreign_detail_url(tax)), selected(tax), SCOPE,
-                                    None, Capture([packet(tax)], manifest=manifest), 10, None)
-    assert calls == []
-    assert result['capture_complete'] is False
-    assert result['sections'] == []
-    assert result['detail_source']['used'] == 'none'
-    assert result['detail_source']['source_reason'] == 'forms_unavailable'
-    assert 'binding-lost' in result['detail_source']['capture']['reasons']
-    assert [event['source_used'] for event in events] == [result['detail_source']['used']]
-    assert events[0]['source_reason'] == result['detail_source']['source_reason']
+    _assert_binding_loss_refuses_dom(monkeypatch, tax, _Page(_foreign_detail_url(tax)))
 
 
 @pytest.mark.parametrize('tax', ['PPN', 'PPh Unifikasi'])

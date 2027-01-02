@@ -4,6 +4,8 @@ import copy
 
 import pytest
 
+from support_audit_program import reference_groups as _reference_groups
+
 
 CASE_URL = (
     'https://coretax.intranet.pajak.go.id/case-management/id-ID/case-routing/'
@@ -433,33 +435,6 @@ def test_controller_refuses_packet_for_another_case(tmp_path):
     event = {'job_id': job_id, 'type': 'audit_program_required', 'request_id': request_id}
     with pytest.raises(ValueError, match='case'):
         controller.read_request(event)
-
-
-def _reference_groups():
-    from spt_desktop.audit_program_api import WORKING_PAPER_SPECS
-    from spt_desktop.audit_program_catalog import (
-        POSITION_REFERENCE_TYPES, REFERENCE_TYPES, load_bundled_catalog,
-    )
-
-    entries = load_bundled_catalog()
-    groups = [
-        {'ReferenceDataType': kind, 'Details': [
-            {'Code': code, 'CodeDescription': caption, 'ValidTo': None, 'ParameterData': None}
-            for code, caption in entries[section].items()
-        ]}
-        for section, kind in REFERENCE_TYPES.items()
-    ]
-    prefixes = {spec.code: f'EWS_{spec.account_prefix}_'
-                for spec in WORKING_PAPER_SPECS}
-    for paper, kind in POSITION_REFERENCE_TYPES.items():
-        prefix = prefixes[paper]
-        groups.append({'ReferenceDataType': kind, 'Details': [
-            {'Code': code, 'CodeDescription': caption, 'ValidTo': None,
-             'ParameterData': None}
-            for code, caption in entries['position_codes'].items()
-            if code.startswith(prefix)
-        ]})
-    return groups
 
 
 def test_controller_starts_audit_program_catalog_sync(tmp_path, monkeypatch):

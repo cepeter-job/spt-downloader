@@ -421,7 +421,7 @@ def test_failed_request_is_partial_and_exception_text_never_reaches_manifest(tmp
     assert all(b'fixture-sensitive-marker' not in p.read_bytes() for p in tmp_path.rglob('*') if p.is_file())
 
 
-def test_failed_masa_grid_seed_quarantines_once_for_tab_reacquire(tmp_path):
+def _masa_seed_case():
     module = capture_module()
     context = Context()
     page = Page(context, DETAIL_URL)
@@ -429,6 +429,11 @@ def test_failed_masa_grid_seed_quarantines_once_for_tab_reacquire(tmp_path):
     selected['meta']['Jenis Pajak'] = 'PPh Unifikasi'
     grid_url = ORIGIN + '/returnsheet/api/loadwtr/attachment-i-grid'
     post = {'ReturnSheetRecordId': RECORD, 'First': 0, 'Rows': 10, 'Filters': []}
+    return module, context, page, selected, grid_url, post
+
+
+def test_failed_masa_grid_seed_quarantines_once_for_tab_reacquire(tmp_path):
+    module, context, page, selected, grid_url, post = _masa_seed_case()
     with module.DetailJsonCapture(context, page, selected, list(SCOPE), tmp_path,
                                   ordinal=7, masa_api_first='unifikasi') as capture:
         capture.bind_detail_page(page)
@@ -467,13 +472,7 @@ def test_failed_masa_primary_still_poisons_capture(tmp_path):
 
 
 def test_second_failed_masa_seed_before_reacquire_poisons(tmp_path):
-    module = capture_module()
-    context = Context()
-    page = Page(context, DETAIL_URL)
-    selected = record()
-    selected['meta']['Jenis Pajak'] = 'PPh Unifikasi'
-    grid_url = ORIGIN + '/returnsheet/api/loadwtr/attachment-i-grid'
-    post = {'ReturnSheetRecordId': RECORD, 'First': 0, 'Rows': 10, 'Filters': []}
+    module, context, page, selected, grid_url, post = _masa_seed_case()
     with module.DetailJsonCapture(context, page, selected, list(SCOPE), tmp_path,
                                   ordinal=7, masa_api_first='unifikasi') as capture:
         capture.bind_detail_page(page)
@@ -519,13 +518,7 @@ def test_late_direct_dispatch_failed_masa_page_poisons_without_quarantine(tmp_pa
 
 
 def test_successful_natural_seed_then_failed_duplicate_poisons(tmp_path):
-    module = capture_module()
-    context = Context()
-    page = Page(context, DETAIL_URL)
-    selected = record()
-    selected['meta']['Jenis Pajak'] = 'PPh Unifikasi'
-    grid_url = ORIGIN + '/returnsheet/api/loadwtr/attachment-i-grid'
-    post = {'ReturnSheetRecordId': RECORD, 'First': 0, 'Rows': 10, 'Filters': []}
+    module, context, page, selected, grid_url, post = _masa_seed_case()
     with module.DetailJsonCapture(context, page, selected, list(SCOPE), tmp_path,
                                   ordinal=7, masa_api_first='unifikasi') as capture:
         capture.bind_detail_page(page)
@@ -546,13 +539,7 @@ def test_successful_natural_seed_then_failed_duplicate_poisons(tmp_path):
 
 
 def test_late_failure_after_consumed_masa_seed_poisons(tmp_path):
-    module = capture_module()
-    context = Context()
-    page = Page(context, DETAIL_URL)
-    selected = record()
-    selected['meta']['Jenis Pajak'] = 'PPh Unifikasi'
-    grid_url = ORIGIN + '/returnsheet/api/loadwtr/attachment-i-grid'
-    post = {'ReturnSheetRecordId': RECORD, 'First': 0, 'Rows': 10, 'Filters': []}
+    module, context, page, selected, grid_url, post = _masa_seed_case()
     with module.DetailJsonCapture(context, page, selected, list(SCOPE), tmp_path,
                                   ordinal=7, masa_api_first='unifikasi') as capture:
         capture.bind_detail_page(page)
@@ -572,13 +559,7 @@ def test_late_failure_after_consumed_masa_seed_poisons(tmp_path):
 
 
 def test_unconsumed_failed_masa_seed_poisons_drain(tmp_path):
-    module = capture_module()
-    context = Context()
-    page = Page(context, DETAIL_URL)
-    selected = record()
-    selected['meta']['Jenis Pajak'] = 'PPh Unifikasi'
-    grid_url = ORIGIN + '/returnsheet/api/loadwtr/attachment-i-grid'
-    post = {'ReturnSheetRecordId': RECORD, 'First': 0, 'Rows': 10, 'Filters': []}
+    module, context, page, selected, grid_url, post = _masa_seed_case()
     with module.DetailJsonCapture(context, page, selected, list(SCOPE), tmp_path,
                                   ordinal=7, masa_api_first='unifikasi') as capture:
         capture.bind_detail_page(page)
@@ -591,13 +572,7 @@ def test_unconsumed_failed_masa_seed_poisons_drain(tmp_path):
 
 
 def test_consumed_failed_masa_seed_allows_complete_drain(tmp_path):
-    module = capture_module()
-    context = Context()
-    page = Page(context, DETAIL_URL)
-    selected = record()
-    selected['meta']['Jenis Pajak'] = 'PPh Unifikasi'
-    grid_url = ORIGIN + '/returnsheet/api/loadwtr/attachment-i-grid'
-    post = {'ReturnSheetRecordId': RECORD, 'First': 0, 'Rows': 10, 'Filters': []}
+    module, context, page, selected, grid_url, post = _masa_seed_case()
     with module.DetailJsonCapture(context, page, selected, list(SCOPE), tmp_path,
                                   ordinal=7, masa_api_first='unifikasi') as capture:
         capture.bind_detail_page(page)

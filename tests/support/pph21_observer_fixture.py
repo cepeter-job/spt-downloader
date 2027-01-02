@@ -11,6 +11,8 @@ from coretax_json_capture import DetailJsonCapture
 from masa_json_fixtures import FOREIGN, RECORD, SCOPE, TAXPAYER, selected
 from support.support_pph21_dom import appendix_table, induk_tables
 
+from support_browser_protocol import serve_masa_page_or_vendor
+
 MAIN = ORIGIN + '/returnsheets/id-ID/main.cc3b47ac53bd3440.js'
 ARTICLE = ORIGIN + '/returnsheets/id-ID/803.144030cf113a3ffb.js'
 BUILD = b'/* synthetic observer build, not portal code */'
@@ -58,14 +60,9 @@ class Fixture:
 
     def route(self, route):
         request = route.request
-        if request.url == self.record['list_url']:
-            route.fulfill(content_type='text/html', body='<link rel="icon" href="data:,">')
-        elif request.url == FRAME:
-            route.fulfill(content_type='text/html', body=self.document())
-        elif request.url == VENDOR and self.vendor is not None:
-            self.vendor_requests.append(request.method)
-            route.fulfill(content_type='application/javascript', body=self.vendor)
-        elif request.url in (MAIN, ARTICLE):
+        if serve_masa_page_or_vendor(self, route, frame=FRAME, vendor=VENDOR):
+            return
+        if request.url in (MAIN, ARTICLE):
             route.fulfill(content_type='application/javascript', body=BUILD +
                           (b'/* changed */' if self.defect == 'changed-build' else b''))
         elif request.url in (REFERENCE, MODEL_REFERENCE) and request.method == 'GET':

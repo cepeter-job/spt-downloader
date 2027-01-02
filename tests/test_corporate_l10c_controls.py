@@ -3,9 +3,7 @@ from copy import deepcopy
 import json
 
 import pytest
-from openpyxl import load_workbook
 
-import coretax
 import coretax_browser as driver
 import coretax_corporate_projection as projection
 import coretax_corporate_projection_l10c as l10c_slice
@@ -91,15 +89,9 @@ def test_reviewed_v2_keeps_exact_typed_source_and_bounded_choice(monkeypatch, to
 def test_v2_saved_workbook_keeps_table_and_places_question_without_footer(tmp_path, monkeypatch, empty):
     raw, record, forms = reviewed_inputs(monkeypatch, 'false', empty=empty)
     _, section, _ = decoded_controls(raw, record, forms)
-    record.update(capture_complete=True, sections=[section])
-    run = {'npwp': corpus.NPWP, 'year': 2025, 'year_basis': 'period', 'inventory_complete': True,
-           'complete': True, 'errors': [], 'records': [record]}
-    before = deepcopy(section)
-    coretax.save_output(run, tmp_path)
-    coretax.verify_outputs(run, tmp_path)
-    assert section == before
-    name, = [n for n in run['output_files'] if n != 'resume.xlsx']
-    book = load_workbook(tmp_path / name)
+    from support_corporate_native import verified_projection_workbook
+
+    run, book = verified_projection_workbook(tmp_path, record, section)
     try:
         sheet = book['L10-C']
         assert sheet['A1'].value == 'Tahun Pajak' and sheet['E1'].value == '2025'

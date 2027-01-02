@@ -16,12 +16,32 @@ exist and are retired separately.
 import json
 from decimal import Decimal, DecimalException
 from hashlib import sha256
+import re
 
 from coretax_build_pins import DECEMBER_7_CORPORATE_BUILDS
-from coretax_json import _CorporateNumber, _UnsupportedMetadata
+from coretax_contract_literals import TAXPAYER_AGGREGATE_FIELD
+from coretax_json import ORIGIN, _CorporateNumber, _UnsupportedMetadata
 from coretax_masa_bindings import _decimal
 
 _MAX_INTEGER = 999999999999999
+
+
+def require_submitted_lifecycle(record, payload, root, proof, binding, observed_forms, *, code):
+    """Bind the original submitted route and model before form-specific checks."""
+    fields = record.get('source_fields', {})
+    route = ORIGIN + '/returnsheets/id-ID/corporate-income-tax-return/' + '/'.join(
+        str(value) for value in (fields.get(TAXPAYER_AGGREGATE_FIELD), record['record_id'],
+                                fields.get('TaxTypeCode'), fields.get('AggregateIdentifier'))) + '?view=true'
+    literal = record.get('meta', {}).get('Model SPT')
+    model = ('NORMAL' if literal == 'Normal' else 'AMENDMENT'
+             if isinstance(literal, str) and re.fullmatch(r'Amendment [0-9]{3}', literal) else None)
+    main = root.get('MainFormData')
+    if (proof['route'] != route or record.get('source_status') != 'SPT Dilaporkan'
+            or payload.get('ReturnSheetStatusCode') != 'SUBMITTED' or model is None
+            or payload.get('ReturnSheetModel') != model or fields.get('ReturnSheetModel') != literal
+            or 'Induk' not in [f['name'] for f in observed_forms[:observed_forms.index(binding)]]):
+        raise _UnsupportedMetadata(code)
+    return main, fields
 
 
 def coerce_integer(value, *, type_code, precision_code, nullish=False,

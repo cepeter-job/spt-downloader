@@ -6,6 +6,7 @@ on:
     branches: [main]
     paths:
       - 'scripts/benchmark_row_compaction.py'
+      - 'scripts/benchmark_support.py'
       - 'coretax_badan_template.py'
       - 'coretax_template_cells.py'
       - 'coretax_masa_templates.py'

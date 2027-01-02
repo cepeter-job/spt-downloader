@@ -469,25 +469,13 @@ def test_monitor_reader_keeps_literal_equal_prefixed_text(tmp_path):
 
 
 def test_monitor_reader_refuses_oversized_declared_dimension(tmp_path):
-    monitor = tmp_path / 'monitor.xlsx'
-    book = openpyxl.Workbook()
-    sheet = book.active
-    sheet.title = 'Monitor'
-    sheet.append(kkp_monitor._MONITOR_HEADERS)
-    sheet.append((1, 'a.xlsm', 'PPh Badan', 'Januari 2025'))
-    payload = io.BytesIO()
-    book.save(payload)
-    with ZipFile(payload) as original, ZipFile(monitor, 'w', ZIP_DEFLATED) as hostile:
-        for info in original.infolist():
-            data = original.read(info.filename)
-            if info.filename == 'xl/worksheets/sheet1.xml':
-                data = data.replace(b'<dimension ref="A1:D2" />', b'<dimension ref="A1:XFD2001" />')
-            hostile.writestr(info, data)
+    monitor = _hostile_monitor(
+        tmp_path, (b'<dimension ref="A1:D2" />', b'<dimension ref="A1:XFD2001" />'))
     with pytest.raises(EwsRefused, match='existing_output'):
         _read_monitor(monitor)
 
 
-def _hostile_monitor(tmp_path, replacement):
+def _hostile_monitor(tmp_path, replacement, *, count=-1):
     """Write a valid two-row monitor, then rewrite one sheet-XML fragment."""
     monitor = tmp_path / 'monitor.xlsx'
     book = openpyxl.Workbook()
@@ -501,7 +489,7 @@ def _hostile_monitor(tmp_path, replacement):
         for info in original.infolist():
             data = original.read(info.filename)
             if info.filename == 'xl/worksheets/sheet1.xml':
-                data = data.replace(*replacement)
+                data = data.replace(*replacement, count)
             hostile.writestr(info, data)
     return monitor
 
@@ -548,20 +536,7 @@ def test_monitor_reader_refuses_rows_beyond_the_cap(tmp_path):
 
 
 def test_monitor_reader_refuses_malformed_worksheet_xml(tmp_path):
-    monitor = tmp_path / 'monitor.xlsx'
-    book = openpyxl.Workbook()
-    sheet = book.active
-    sheet.title = 'Monitor'
-    sheet.append(kkp_monitor._MONITOR_HEADERS)
-    sheet.append((1, 'a.xlsm', 'PPh Badan', 'Januari 2025'))
-    payload = io.BytesIO()
-    book.save(payload)
-    with ZipFile(payload) as original, ZipFile(monitor, 'w', ZIP_DEFLATED) as hostile:
-        for info in original.infolist():
-            data = original.read(info.filename)
-            if info.filename == 'xl/worksheets/sheet1.xml':
-                data = data.replace(b'</row>', b'</row', 1)
-            hostile.writestr(info, data)
+    monitor = _hostile_monitor(tmp_path, (b'</row>', b'</row'), count=1)
     with pytest.raises(EwsRefused, match='existing_output'):
         _read_monitor(monitor)
 

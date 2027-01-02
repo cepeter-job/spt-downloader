@@ -2,9 +2,7 @@
 from copy import deepcopy
 
 import pytest
-from openpyxl import load_workbook
 
-import coretax
 import coretax_browser as driver
 import coretax_corporate_projection as projection
 import coretax_corporate_projection_l11b as l11b_slice
@@ -77,15 +75,9 @@ def test_v3_controls_extend_only_the_hydrated_contract(monkeypatch, choice, part
 def test_saved_controls_preserve_amounts_and_der_formula_references(tmp_path, monkeypatch, choice, part_ii, exact):
     raw, record, forms = inputs(monkeypatch, choice=choice, part_ii=part_ii, exact=exact)
     _, section, _ = decode(raw, record, forms)
-    record.update(capture_complete=True, sections=[section])
-    run = {'npwp': corpus.NPWP, 'year': 2025, 'year_basis': 'period', 'inventory_complete': True,
-           'complete': True, 'errors': [], 'records': [record]}
-    before = deepcopy(section)
-    coretax.save_output(run, tmp_path)
-    coretax.verify_outputs(run, tmp_path)
-    assert section == before
-    name, = [n for n in run['output_files'] if n != 'resume.xlsx']
-    book = load_workbook(tmp_path / name)
+    from support_corporate_native import verified_projection_workbook
+
+    run, book = verified_projection_workbook(tmp_path, record, section)
     try:
         sheet = book['L11-B']
         assert sheet['A1'].value == 'Tahun Pajak/Bagian Tahun Pajak' and sheet['E1'].value == '2025'

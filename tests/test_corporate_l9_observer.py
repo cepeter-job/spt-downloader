@@ -1,5 +1,4 @@
 """Hosted synthetic L9 observer -> held replay -> whole-record fallback."""
-from copy import deepcopy
 import html
 import json
 
@@ -138,22 +137,14 @@ def test_l9_paginated_group_leaves_saved_first_page_for_the_next_view(browser, t
 def test_actual_observer_custody_and_partial_candidate_cannot_bypass_fallback(
         browser, tmp_path, monkeypatch, migrated):
     fixture = Fixture(browser, monkeypatch, migrated=migrated)
-    forms_seen, decoded, fallback = [], [], []
-    original_observe, original_adapt = driver.observe_corporate_forms, adapter.adapt_corporate_detail
-    def observe(*args, **kwargs):
-        forms = original_observe(*args, **kwargs)
-        forms_seen.append(deepcopy(forms))
-        return forms
-    def project(*args, **kwargs):
-        result = original_adapt(*args, **kwargs)
-        decoded.append(deepcopy(result))
-        return result
+    from support_corporate_native import spy_on_corporate_projection
+
+    forms_seen, decoded, original_adapt = spy_on_corporate_projection(monkeypatch, driver, adapter)
+    fallback = []
     def dom(*args, **kwargs):
         fallback.append(True)
         return {'capture_complete': False, 'sections': [{'name': 'DOM-FALLBACK-SENTINEL'}],
                 'errors': [{'message': 'Synthetic fallback sentinel'}], 'attachments': []}
-    monkeypatch.setattr(driver, 'observe_corporate_forms', observe)
-    monkeypatch.setattr(adapter, 'adapt_corporate_detail', project)
     monkeypatch.setattr(driver, 'capture_detail', dom)
     try:
         with DetailJsonCapture(fixture.context, fixture.page, fixture.record, corpus.SCOPE, tmp_path) as capture:

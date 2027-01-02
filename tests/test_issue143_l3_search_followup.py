@@ -81,26 +81,11 @@ def test_l3_early_rejection_has_fixed_reason_and_no_observed_values(case, expect
 ])
 def test_actual_synthetic_l3_owner_refusal_keeps_dom_fallback_and_logs_fixed_subreason(
         browser, tmp_path, monkeypatch, defect, reason):
-    from coretax_corporate import observe_forms
-    from coretax_json_capture import DetailJsonCapture
-    from l3_observer_fixture import Fixture, ASSET
-    from test_corporate_l3_observer import open_selected
-    from spt_desktop import diagnostics
-    import support_json_corpus as corpus
+    from l3_observer_fixture import Fixture
 
     fixture = Fixture(browser, monkeypatch, defect=defect)
     try:
-        with diagnostics.session(tmp_path / 'log', 'worker') as log:
-            with DetailJsonCapture(fixture.context, fixture.page, fixture.record,
-                                   corpus.SCOPE, tmp_path) as capture:
-                page = open_selected(fixture, capture)
-                forms = observe_forms(page, fixture.record, corpus.SCOPE, capture,
-                                      approved_digest=fixture.pins[ASSET])
-            assert log.flush()
-        assert forms is None
-        events = [e for e in records(tmp_path / 'log')
-                  if e['event'] == 'corporate.observe_unavailable']
-        assert len(events) == 1
+        _, events = _observe_l3_refusal(fixture, tmp_path)
         assert events[0]['corporate_observer_stage'] == 'l3'
         assert events[0]['corporate_l3_reason'] == reason
         assert events[0]['form_ordinal'] >= 0
@@ -405,26 +390,11 @@ def test_l3_extra_owner_diagnostic_is_bounded_and_private(tmp_path):
 
 def test_live_shaped_visible_extra_l3_keeps_json_hybrid_fail_closed(
         browser, tmp_path, monkeypatch):
-    from coretax_corporate import observe_forms
-    from coretax_json_capture import DetailJsonCapture
-    from l3_observer_fixture import Fixture, ASSET
-    from test_corporate_l3_observer import open_selected
-    from spt_desktop import diagnostics
-    import support_json_corpus as corpus
+    from l3_observer_fixture import Fixture
 
     fixture=Fixture(browser, monkeypatch, defect='visible-extra-form')
     try:
-        with diagnostics.session(tmp_path/'log', 'worker') as log:
-            with DetailJsonCapture(fixture.context, fixture.page, fixture.record,
-                                   corpus.SCOPE, tmp_path) as capture:
-                page=open_selected(fixture, capture)
-                forms=observe_forms(page, fixture.record, corpus.SCOPE, capture,
-                                    approved_digest=fixture.pins[ASSET])
-            assert log.flush()
-        assert forms is None
-        events=[e for e in records(tmp_path/'log')
-                if e['event']=='corporate.observe_unavailable']
-        assert len(events)==1
+        page, events = _observe_l3_refusal(fixture, tmp_path)
         assert events[0]['corporate_l3_reason']=='table_count'
         assert events[0]['corporate_l3_table_shape']=='more_than_two'
         assert events[0]['corporate_l3_extra_layout']=='reviewed_pair_visible_extra'
@@ -434,3 +404,25 @@ def test_live_shaped_visible_extra_l3_keeps_json_hybrid_fail_closed(
         assert page.evaluate('window.forbiddenClicks')==0
     finally:
         fixture.close()
+
+
+def _observe_l3_refusal(fixture, tmp_path):
+    from coretax_corporate import observe_forms
+    from coretax_json_capture import DetailJsonCapture
+    from l3_observer_fixture import ASSET
+    from test_corporate_l3_observer import open_selected
+    from spt_desktop import diagnostics
+    import support_json_corpus as corpus
+
+    with diagnostics.session(tmp_path / 'log', 'worker') as log:
+        with DetailJsonCapture(fixture.context, fixture.page, fixture.record,
+                               corpus.SCOPE, tmp_path) as capture:
+            page = open_selected(fixture, capture)
+            forms = observe_forms(page, fixture.record, corpus.SCOPE, capture,
+                                  approved_digest=fixture.pins[ASSET])
+        assert log.flush()
+    assert forms is None
+    events = [e for e in records(tmp_path / 'log')
+              if e['event'] == 'corporate.observe_unavailable']
+    assert len(events) == 1
+    return page, events

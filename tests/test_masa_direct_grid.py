@@ -1587,18 +1587,8 @@ def test_pph21_direct_probe_rows100_multipage_matches_passive_workbook(
         replayed = adapt_masa_detail(
             held, record=fixture.record, scope=SCOPE, observed_forms=observed_forms)
         assert replayed['eligible'] and replayed['sections'] == result['sections']
-        assert result['sections'] == passive_result['sections']
-        direct_book = export_pph21(
-            run_for(result['sections'], key=fixture.record['record_id']), tmp_path / 'xlsx-direct')
-        passive_book = export_pph21(
-            run_for(passive_result['sections'], key=passive.record['record_id']), tmp_path / 'xlsx-passive')
-        try:
-            assert_saved_workbook_parity(direct_book, passive_book)
-        finally:
-            direct_book.close()
-            passive_book.close()
-        events = [row for row in diagnostic_records(diag_root)
-                  if row['event'] == 'pph21.direct_acquisition']
+        _assert_pph21_workbook_parity(tmp_path, fixture, result, passive, passive_result)
+        events = _pph21_direct_events(diag_root)
         event = next(row for row in events if row['total'] == 115)
         assert event['pages'] == 2
         assert event['status'] == 'COMPLETE' and event['masa_direct_gate'] == 'verified'
@@ -1647,18 +1637,8 @@ def test_pph21_direct_probe_rejection_falls_back_to_seed_size(
         passive_result, _, _ = _run_masa_capture(
             passive, PPH21_FRAME, passive_dir, masa_api_first=False)
         assert passive_result['detail_source']['used'] == 'json'
-        assert result['sections'] == passive_result['sections']
-        direct_book = export_pph21(
-            run_for(result['sections'], key=fixture.record['record_id']), tmp_path / 'xlsx-direct')
-        passive_book = export_pph21(
-            run_for(passive_result['sections'], key=passive.record['record_id']), tmp_path / 'xlsx-passive')
-        try:
-            assert_saved_workbook_parity(direct_book, passive_book)
-        finally:
-            direct_book.close()
-            passive_book.close()
-        events = [row for row in diagnostic_records(diag_root)
-                  if row['event'] == 'pph21.direct_acquisition']
+        _assert_pph21_workbook_parity(tmp_path, fixture, result, passive, passive_result)
+        events = _pph21_direct_events(diag_root)
         event = next(row for row in events if row['total'] == 25)
         assert event['pages'] == 3
         assert event['status'] == 'COMPLETE' and event['masa_direct_gate'] == 'verified'
@@ -3169,3 +3149,21 @@ def test_collect_details_forwards_masa_api_first_in_json_first(tmp_path, monkeyp
     assert disposed == [True]
     case.assert_closed()
 
+
+
+def _assert_pph21_workbook_parity(tmp_path, fixture, result, passive, passive_result):
+    assert result['sections'] == passive_result['sections']
+    direct_book = export_pph21(
+        run_for(result['sections'], key=fixture.record['record_id']), tmp_path / 'xlsx-direct')
+    passive_book = export_pph21(
+        run_for(passive_result['sections'], key=passive.record['record_id']), tmp_path / 'xlsx-passive')
+    try:
+        assert_saved_workbook_parity(direct_book, passive_book)
+    finally:
+        direct_book.close()
+        passive_book.close()
+
+
+def _pph21_direct_events(diag_root):
+    return [row for row in diagnostic_records(diag_root)
+              if row['event'] == 'pph21.direct_acquisition']

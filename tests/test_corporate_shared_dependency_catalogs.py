@@ -8,7 +8,7 @@ import coretax_corporate_projection_l11c as l11c_slice
 import coretax_json as adapter
 import support_json_corpus as corpus
 from coretax_json_capture import DetailJsonCapture, checkpoint_bodies
-from support_json_network import Context, Frame, Request, Response, exchange
+from support_json_network import Context, exchange
 from test_json_capture import Page, SCOPE
 from test_corporate_component_lifetime import selected, DETAIL
 from test_corporate_l7_native import bindings, packet as primary, selected as corpus_record
@@ -16,6 +16,8 @@ from test_corporate_l3_native import packet
 from test_corporate_passive_catalogs import BASE, KINDS as L10_KINDS, catalog
 from test_corporate_reference_binding import case as binding_case
 from test_corporate_l11c_native import L11C_PINS
+
+from support_corporate_native import assert_catalog_transport_refused
 
 
 L4_KINDS = ('TAX_OBJECT_CODE', 'INCOME_EXCLUDED_FROM_TAX_FOR_CIT')
@@ -63,35 +65,9 @@ def test_original_singleton_bytes_survive_capture_both_readers_and_native_adapte
 @pytest.mark.parametrize('defect', ['batch', 'checksum', 'query', 'slash', 'encoded', 'locale',
     'post', 'body', 'subframe', 'other-tax', 'other-sheet', 'foreign-tab', 'resource', 'description'])
 def test_no_alias_or_cross_owner_transport_permission(tmp_path, kind, defect):
-    context, record = Context(), selected()
-    page = Page(context, DETAIL)
-    url, target, options = BASE + kind, page, {}
-    if defect == 'batch': url += ',COUNTRY_CODE'
-    elif defect == 'checksum': url += '+SYNTHETIC'
-    elif defect == 'query': url += '?SYNTHETIC=1'
-    elif defect == 'slash': url += '/'
-    elif defect == 'encoded': url = url.replace(kind, '%' + format(ord(kind[0]), '02X') + kind[1:])
-    elif defect == 'locale': url = url.replace('/id-ID/', '/en-US/')
-    elif defect == 'post': options['method'] = 'POST'
-    elif defect == 'body': options['post'] = {'SYNTHETIC': True}
-    elif defect == 'subframe': options['frame'] = Frame(page, parent=page.main_frame)
-    elif defect == 'other-tax': record['source_fields']['TaxTypeCode'] = 'VAT_VAT'
-    elif defect == 'other-sheet': record['source_fields']['ReturnSheetTypeCode'] = 'VAT_VATR'
-    elif defect == 'foreign-tab': target = Page(context, DETAIL)
-    elif defect == 'description': url = BASE.rsplit('/id-ID/', 1)[0] + '/getdescription'
-    with DetailJsonCapture(context, page, record, SCOPE, tmp_path) as capture:
-        if defect == 'resource':
-            req = Request(page, url=url, method='GET')
-            req.resource_type = 'document'
-            response = Response(req)
-            context.emit('request', req)
-            context.emit('response', response)
-            context.emit('requestfinished', req)
-        else:
-            response = exchange(context, target, url=url, method=options.pop('method', 'GET'), **options)
-        capture.bind_detail_page(page)
-        assert capture.drain()['responses'] == []
-        assert response.reads == 0 and capture.request_observations() == []
+    assert_catalog_transport_refused(
+        tmp_path, record=selected(), page_type=Page, detail_url=DETAIL, scope=SCOPE,
+        base=BASE, kind=kind, defect=defect)
 
 
 @pytest.mark.parametrize('kind', ADDITIONAL_KINDS)

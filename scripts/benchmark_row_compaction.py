@@ -7,8 +7,6 @@ process so native peak RSS and ordinary timings stay isolated. Traced samples
 use ``tracemalloc`` and never replace untraced timings.
 """
 import argparse
-import ctypes
-import ctypes.wintypes
 import json
 import os
 from pathlib import Path
@@ -18,6 +16,10 @@ import subprocess
 import sys
 import time
 import tracemalloc
+
+from scripts.benchmark_support import (
+    _memory, _require, add_traced_metrics, benchmark_commit, benchmark_output,
+)
 
 MIB = 1024 * 1024
 COLUMNS = 9
@@ -34,38 +36,6 @@ CASES = {
     'no-delete-10000': ('no-delete', 10000),
 }
 TRACED_CASES = ('contiguous-100', 'alternating-1000')
-
-
-def _require(condition, description):
-    if not condition:
-        raise RuntimeError(description)
-
-
-def _memory():
-    """Return current RSS and lifetime peak RSS in bytes (native OS counters)."""
-    if sys.platform == 'win32':
-        class Counters(ctypes.Structure):
-            _fields_ = [('cb', ctypes.wintypes.DWORD), ('faults', ctypes.wintypes.DWORD),
-                        *[(name, ctypes.c_size_t) for name in (
-                            'peak', 'current', 'peak_paged', 'paged',
-                            'peak_nonpaged', 'nonpaged', 'pagefile', 'peak_pagefile')]]
-
-        kernel = ctypes.WinDLL('kernel32', use_last_error=True)
-        kernel.GetCurrentProcess.restype = ctypes.wintypes.HANDLE
-        psapi = ctypes.WinDLL('psapi', use_last_error=True)
-        query = psapi.GetProcessMemoryInfo
-        query.argtypes = (ctypes.wintypes.HANDLE, ctypes.POINTER(Counters), ctypes.wintypes.DWORD)
-        query.restype = ctypes.wintypes.BOOL
-        counters = Counters()
-        counters.cb = ctypes.sizeof(counters)
-        if not query(kernel.GetCurrentProcess(), ctypes.byref(counters), counters.cb):
-            raise ctypes.WinError(ctypes.get_last_error())
-        return counters.current, counters.peak
-    if sys.platform == 'linux':
-        import resource
-        current = int(Path('/proc/self/statm').read_text(encoding='ascii').split()[1])
-        return current * os.sysconf('SC_PAGE_SIZE'), resource.getrusage(resource.RUSAGE_SELF).ru_maxrss * 1024
-    raise RuntimeError('Unsupported benchmark OS')
 
 
 def _deleted(pattern, rows):
@@ -298,25 +268,15 @@ def _summaries(rows):
                           and row['engine'] == engine
                           and row.get('algorithm') == algorithm
                           and row['traced'] and row['status'] == 'ok']
-                if traced:
-                    summary['python_peak_bytes_traced'] = traced[0]['python_peak_bytes']
-                    summary['traced_seconds'] = traced[0]['seconds']
+                add_traced_metrics(summary, traced)
                 yield summary
 
 
 def _parent(args):
-    from spt_desktop.runtime import PYTHON_PROFILES
-
-    _require(platform.python_version() == PYTHON_PROFILES['production']
-             and sys._is_gil_enabled(), 'python-profile')
-    commit = subprocess.run(['git', 'rev-parse', 'HEAD'], check=True,
-                            capture_output=True, text=True, timeout=10).stdout.strip()
-    _require(commit == os.environ['BENCHMARK_SHA'], 'commit')
+    commit = benchmark_commit()
     cases = tuple(value for value in args.cases.split(',') if value)
     _require(cases and len(set(cases)) == len(cases) and set(cases) <= set(CASES), 'cases')
-    output = args.output
-    _require(output is not None and output.resolve().is_relative_to(
-        Path(os.environ['RUNNER_TEMP']).resolve()), 'output')
+    output = benchmark_output(args.output)
     report = {'schema': 2, 'commit': commit, 'run_id': os.environ['GITHUB_RUN_ID'],
               'run_attempt': os.environ['GITHUB_RUN_ATTEMPT'], 'os': sys.platform,
               'python': platform.python_version(),

@@ -322,11 +322,7 @@ def test_resume_admission_refuses_drift_without_browser_or_mutation(
     assert not (root / 'jobs' / 'resumed-job').exists()
 
 
-def test_resume_refuses_manifest_swap_deterministically_without_browser(
-        tmp_path, monkeypatch):
-    """Old picker payload + replaced same-scope manifest must refuse exactly."""
-    from spt_desktop import worker
-
+def _resume_swap_case(tmp_path):
     root = tmp_path / 'workspace'
     folder, _, _ = resumable_folder(root, 'source-job', ('21-january',))
     payload = _payload('source-job', folder)
@@ -336,6 +332,15 @@ def test_resume_refuses_manifest_swap_deterministically_without_browser(
     scratch.mkdir()
     (scratch / 'inventory.json').write_bytes((folder / 'inventory.json').read_bytes())
     persist_selection(swapped, scratch, detail_source='json-first')
+    return root, folder, payload, scratch, swapped
+
+
+def test_resume_refuses_manifest_swap_deterministically_without_browser(
+        tmp_path, monkeypatch):
+    """Old picker payload + replaced same-scope manifest must refuse exactly."""
+    from spt_desktop import worker
+
+    root, folder, payload, scratch, swapped = _resume_swap_case(tmp_path)
     (folder / 'selection.json').write_bytes((scratch / 'selection.json').read_bytes())
     (folder / 'run.json').write_text(json.dumps(swapped), encoding='utf-8')
     before = _snapshot(folder)
@@ -371,15 +376,7 @@ def test_resume_swap_between_validation_and_load_never_replaces_subset(
     """
     from spt_desktop import worker
 
-    root = tmp_path / 'workspace'
-    folder, _, _ = resumable_folder(root, 'source-job', ('21-january',))
-    payload = _payload('source-job', folder)
-    inventory = json.loads((folder / 'inventory.json').read_text(encoding='utf-8'))
-    swapped = select_records(inventory, ['unifikasi'])
-    scratch = tmp_path / 'scratch'
-    scratch.mkdir()
-    (scratch / 'inventory.json').write_bytes((folder / 'inventory.json').read_bytes())
-    persist_selection(swapped, scratch, detail_source='json-first')
+    root, folder, payload, scratch, _ = _resume_swap_case(tmp_path)
     swapped_bytes = (scratch / 'selection.json').read_bytes()
     assert swapped_bytes != (folder / 'selection.json').read_bytes()
 
@@ -427,15 +424,7 @@ def test_resume_holds_manifest_handles_and_denies_swap_during_capture(
     """On Windows the held inventory/selection handles deny replacement."""
     from spt_desktop import worker
 
-    root = tmp_path / 'workspace'
-    folder, _, _ = resumable_folder(root, 'source-job', ('21-january',))
-    payload = _payload('source-job', folder)
-    inventory = json.loads((folder / 'inventory.json').read_text(encoding='utf-8'))
-    swapped = select_records(inventory, ['unifikasi'])
-    scratch = tmp_path / 'scratch'
-    scratch.mkdir()
-    (scratch / 'inventory.json').write_bytes((folder / 'inventory.json').read_bytes())
-    persist_selection(swapped, scratch, detail_source='json-first')
+    root, folder, payload, scratch, _ = _resume_swap_case(tmp_path)
     swapped_bytes = (scratch / 'selection.json').read_bytes()
     emitted, captured = [], {}
     monkeypatch.setattr(worker, 'playwright_factory', lambda: nullcontext(object()))

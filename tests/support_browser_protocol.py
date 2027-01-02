@@ -19,6 +19,20 @@ DETAIL_URL = driver.ORIGIN + '/returnsheets/id-ID/fixture-return/' + TAXPAYER + 
 META = {'Jenis Pajak': 'Fixture', 'Masa Pajak': 'Januari 2025', 'Model SPT': 'Normal'}
 
 
+def serve_masa_page_or_vendor(fixture, route, *, frame, vendor):
+    request = route.request
+    if request.url == fixture.record['list_url']:
+        route.fulfill(content_type='text/html', body='<link rel="icon" href="data:,">')
+    elif request.url == frame:
+        route.fulfill(content_type='text/html', body=fixture.document())
+    elif request.url == vendor and fixture.vendor is not None:
+        fixture.vendor_requests.append(request.method)
+        route.fulfill(content_type='application/javascript', body=fixture.vendor)
+    else:
+        return False
+    return True
+
+
 def capture_failures(monkeypatch):
     """Observe synthetic guard exceptions without changing their public sanitizer.
 

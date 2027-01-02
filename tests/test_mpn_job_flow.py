@@ -109,15 +109,8 @@ def test_spt_worker_skips_mpn_for_empty_or_populated_inventory(tmp_path, monkeyp
     assert not any(event['stage'] == 'mpn' for event in events)
 
 
-@pytest.mark.parametrize(('inventory_only', 'direct_api', 'mpn_only', 'mpn_complete'), [
-    (False, False, False, True), (False, True, False, True), (True, False, False, True),
-    (False, False, True, True), (False, True, True, True), (False, True, True, False),
-])
-def test_cli_live_full_job_adds_mpn_before_cleanup_but_inventory_only_does_not(
-        tmp_path, monkeypatch, inventory_only, direct_api, mpn_only, mpn_complete):
-    import coretax
+def _stub_owned_cli_browser(monkeypatch, coretax):
     calls = []
-    run = scope_run()
     page = SimpleNamespace(set_viewport_size=lambda _: None, is_closed=lambda: False,
                            close=lambda: calls.append('page-close'))
     context = SimpleNamespace(new_page=lambda: page, close=lambda: calls.append('context-close'))
@@ -129,6 +122,19 @@ def test_cli_live_full_job_adds_mpn_before_cleanup_but_inventory_only_does_not(
             pass
     monkeypatch.setattr(coretax, 'sync_playwright', Engine)
     monkeypatch.setattr(coretax, 'authenticate', lambda *args: None)
+    return calls
+
+
+@pytest.mark.parametrize(('inventory_only', 'direct_api', 'mpn_only', 'mpn_complete'), [
+    (False, False, False, True), (False, True, False, True), (True, False, False, True),
+    (False, False, True, True), (False, True, True, True), (False, True, True, False),
+])
+def test_cli_live_full_job_adds_mpn_before_cleanup_but_inventory_only_does_not(
+        tmp_path, monkeypatch, inventory_only, direct_api, mpn_only, mpn_complete):
+    import coretax
+
+    calls = _stub_owned_cli_browser(monkeypatch, coretax)
+    run = scope_run()
     def inventory(*args, **kwargs):
         assert not mpn_only
         return deepcopy(run)
@@ -184,19 +190,9 @@ def test_cli_live_full_job_adds_mpn_before_cleanup_but_inventory_only_does_not(
 @pytest.mark.parametrize('mpn_only', [False, True])
 def test_cli_scoped_only_forwards_direct_and_scoped_options(tmp_path, monkeypatch, mpn_only):
     import coretax
-    calls = []
+
+    calls = _stub_owned_cli_browser(monkeypatch, coretax)
     run = scope_run()
-    page = SimpleNamespace(set_viewport_size=lambda _: None, is_closed=lambda: False,
-                           close=lambda: calls.append('page-close'))
-    context = SimpleNamespace(new_page=lambda: page, close=lambda: calls.append('context-close'))
-    manager = SimpleNamespace(chromium=SimpleNamespace(launch_persistent_context=lambda *a, **k: context))
-    class Engine:
-        def __enter__(self):
-            return manager
-        def __exit__(self, *args):
-            pass
-    monkeypatch.setattr(coretax, 'sync_playwright', Engine)
-    monkeypatch.setattr(coretax, 'authenticate', lambda *args: None)
     if mpn_only:
         monkeypatch.setattr(coretax, 'bind_mpn_taxpayer',
                             lambda page, npwp, year: {key: run[key] for key in (

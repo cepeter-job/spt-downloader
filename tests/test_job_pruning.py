@@ -766,6 +766,22 @@ def test_a_real_interruption_still_reports_verification_failed(tmp_path, monkeyp
     assert rows[0]['reason'] == 'verification_failed'
 
 
+def _sealed_pair(tmp_path, monkeypatch):
+    root, downloads, published = _root(tmp_path, monkeypatch)
+    orphan = _job(root, 1, complete=True, sealed=True, final=published)
+    newest = _job(root, 2, complete=True, sealed=True, final=published)
+    for index, folder in enumerate((orphan, newest), 1):
+        stamp = 1_700_000_000 + index
+        os.utime(folder, (stamp, stamp))
+    return root, downloads, published, orphan, newest
+
+
+def _remove_published_output(published):
+    for item in sorted(published.iterdir()):
+        item.unlink()
+    published.rmdir()
+
+
 def test_sealed_job_with_missing_output_is_pruned_after_verification(tmp_path, monkeypatch):
     """A verified seal whose published output was removed by hand still prunes.
 
@@ -776,16 +792,9 @@ def test_sealed_job_with_missing_output_is_pruned_after_verification(tmp_path, m
     from spt_desktop import diagnostics
     from test_diagnostics import records
 
-    root, downloads, published = _root(tmp_path, monkeypatch)
-    orphan = _job(root, 1, complete=True, sealed=True, final=published)
-    newest = _job(root, 2, complete=True, sealed=True, final=published)
-    for index, folder in enumerate((orphan, newest), 1):
-        stamp = 1_700_000_000 + index
-        os.utime(folder, (stamp, stamp))
+    root, downloads, published, orphan, newest = _sealed_pair(tmp_path, monkeypatch)
     # The operator removed the published output by hand.
-    for item in sorted(published.iterdir()):
-        item.unlink()
-    published.rmdir()
+    _remove_published_output(published)
 
     with diagnostics.session(tmp_path, 'gui'):
         result = prune.prune_published_jobs(root, downloads, keep=1, report=True)
@@ -898,12 +907,7 @@ def test_approved_candidate_that_vanishes_after_preview_stays_incomplete(tmp_pat
     """A manual approval whose job disappeared must not report success."""
     from spt_desktop import diagnostics
 
-    root, downloads, published = _root(tmp_path, monkeypatch)
-    gone = _job(root, 1, complete=True, sealed=True, final=published)
-    newest = _job(root, 2, complete=True, sealed=True, final=published)
-    for index, folder in enumerate((gone, newest), 1):
-        stamp = 1_700_000_000 + index
-        os.utime(folder, (stamp, stamp))
+    root, downloads, published, gone, newest = _sealed_pair(tmp_path, monkeypatch)
     approved = (gone.name,)
     import shutil
     shutil.rmtree(gone)
@@ -920,18 +924,11 @@ def test_invalid_seal_schema_with_missing_output_is_a_failure(tmp_path, monkeypa
     from spt_desktop import diagnostics
     from test_diagnostics import records
 
-    root, downloads, published = _root(tmp_path, monkeypatch)
-    damaged = _job(root, 1, complete=True, sealed=True, final=published)
-    newest = _job(root, 2, complete=True, sealed=True, final=published)
-    for index, folder in enumerate((damaged, newest), 1):
-        stamp = 1_700_000_000 + index
-        os.utime(folder, (stamp, stamp))
+    root, downloads, published, damaged, newest = _sealed_pair(tmp_path, monkeypatch)
     claim = json.loads((damaged / prune.SEAL).read_text(encoding='utf-8'))
     claim['schema'] = 999
     (damaged / prune.SEAL).write_text(json.dumps(claim), encoding='utf-8')
-    for item in sorted(published.iterdir()):
-        item.unlink()
-    published.rmdir()
+    _remove_published_output(published)
 
     with diagnostics.session(tmp_path, 'gui'):
         result = prune.prune_published_jobs(root, downloads, keep=1, report=True)
@@ -1023,15 +1020,8 @@ def test_preview_and_execution_agree_on_a_missing_output(tmp_path, monkeypatch):
     """Preview counts a verified missing output as eligible, never as partial."""
     from spt_desktop import diagnostics
 
-    root, downloads, published = _root(tmp_path, monkeypatch)
-    orphan = _job(root, 1, complete=True, sealed=True, final=published)
-    newest = _job(root, 2, complete=True, sealed=True, final=published)
-    for index, folder in enumerate((orphan, newest), 1):
-        stamp = 1_700_000_000 + index
-        os.utime(folder, (stamp, stamp))
-    for item in sorted(published.iterdir()):
-        item.unlink()
-    published.rmdir()
+    root, downloads, published, orphan, newest = _sealed_pair(tmp_path, monkeypatch)
+    _remove_published_output(published)
 
     with diagnostics.session(tmp_path, 'gui'):
         preview = prune.preview_published_jobs(root, downloads, keep=1)
@@ -1050,12 +1040,7 @@ def test_vanished_approved_candidate_reports_verification_failed(tmp_path, monke
     from spt_desktop import diagnostics
     from test_diagnostics import records
 
-    root, downloads, published = _root(tmp_path, monkeypatch)
-    gone = _job(root, 1, complete=True, sealed=True, final=published)
-    newest = _job(root, 2, complete=True, sealed=True, final=published)
-    for index, folder in enumerate((gone, newest), 1):
-        stamp = 1_700_000_000 + index
-        os.utime(folder, (stamp, stamp))
+    root, downloads, published, gone, newest = _sealed_pair(tmp_path, monkeypatch)
     approved = (gone.name,)
     import shutil
     shutil.rmtree(gone)
@@ -1084,9 +1069,7 @@ def test_invalid_file_claims_with_missing_output_is_a_failure(tmp_path, monkeypa
     claim = json.loads((damaged / prune.SEAL).read_text(encoding='utf-8'))
     claim['files'] = {'resume.xlsx': [1, 'not-a-64-hex-digest']}
     (damaged / prune.SEAL).write_text(json.dumps(claim), encoding='utf-8')
-    for item in sorted(published.iterdir()):
-        item.unlink()
-    published.rmdir()
+    _remove_published_output(published)
 
     with diagnostics.session(tmp_path, 'gui'):
         result = prune.prune_published_jobs(root, downloads, keep=1, report=True)
@@ -1112,9 +1095,7 @@ def test_incorrect_run_hash_with_missing_output_is_a_failure(tmp_path, monkeypat
     claim = json.loads((damaged / prune.SEAL).read_text(encoding='utf-8'))
     claim['run_sha256'] = '0' * 64
     (damaged / prune.SEAL).write_text(json.dumps(claim), encoding='utf-8')
-    for item in sorted(published.iterdir()):
-        item.unlink()
-    published.rmdir()
+    _remove_published_output(published)
 
     with diagnostics.session(tmp_path, 'gui'):
         result = prune.prune_published_jobs(root, downloads, keep=1, report=True)
@@ -1148,9 +1129,7 @@ def test_incomplete_run_with_missing_output_is_a_failure(tmp_path, monkeypatch):
     claim['tree_entries'] = count
     claim['tree_sha256'] = tree
     (damaged / prune.SEAL).write_text(json.dumps(claim), encoding='utf-8')
-    for item in sorted(published.iterdir()):
-        item.unlink()
-    published.rmdir()
+    _remove_published_output(published)
 
     with diagnostics.session(tmp_path, 'gui'):
         result = prune.prune_published_jobs(root, downloads, keep=1, report=True)
@@ -1167,15 +1146,8 @@ def test_seal_replaced_during_absence_classification_is_a_failure(tmp_path, monk
     from spt_desktop import diagnostics
     from test_diagnostics import records
 
-    root, downloads, published = _root(tmp_path, monkeypatch)
-    orphan = _job(root, 1, complete=True, sealed=True, final=published)
-    newest = _job(root, 2, complete=True, sealed=True, final=published)
-    for index, folder in enumerate((orphan, newest), 1):
-        stamp = 1_700_000_000 + index
-        os.utime(folder, (stamp, stamp))
-    for item in sorted(published.iterdir()):
-        item.unlink()
-    published.rmdir()
+    root, downloads, published, orphan, newest = _sealed_pair(tmp_path, monkeypatch)
+    _remove_published_output(published)
 
     original_tree = prune._tree_digest
     swapped = []
@@ -1309,9 +1281,7 @@ def test_negative_file_size_with_missing_output_is_refused(tmp_path, monkeypatch
     claim = json.loads((damaged / prune.SEAL).read_text(encoding='utf-8'))
     claim['files'] = {'resume.xlsx': [-1, 'a' * 64]}
     (damaged / prune.SEAL).write_text(json.dumps(claim), encoding='utf-8')
-    for item in sorted(published.iterdir()):
-        item.unlink()
-    published.rmdir()
+    _remove_published_output(published)
 
     with diagnostics.session(tmp_path, 'gui'):
         result = prune.prune_published_jobs(root, downloads, keep=1, report=True)
@@ -1574,15 +1544,8 @@ def test_output_recreated_during_hashing_is_refused(tmp_path, monkeypatch):
     from spt_desktop import diagnostics
     from test_diagnostics import records
 
-    root, downloads, published = _root(tmp_path, monkeypatch)
-    orphan = _job(root, 1, complete=True, sealed=True, final=published)
-    newest = _job(root, 2, complete=True, sealed=True, final=published)
-    for index, folder in enumerate((orphan, newest), 1):
-        stamp = 1_700_000_000 + index
-        os.utime(folder, (stamp, stamp))
-    for item in sorted(published.iterdir()):
-        item.unlink()
-    published.rmdir()
+    root, downloads, published, orphan, newest = _sealed_pair(tmp_path, monkeypatch)
+    _remove_published_output(published)
     real_tree_digest = prune._tree_digest
 
     def recreate_during_hashing(*args, **kwargs):
@@ -1711,15 +1674,8 @@ def test_output_restored_during_verified_removal_hashing_is_refused(tmp_path, mo
     from spt_desktop import diagnostics, profile_lifecycle
     from test_diagnostics import records
 
-    root, downloads, published = _root(tmp_path, monkeypatch)
-    orphan = _job(root, 1, complete=True, sealed=True, final=published)
-    newest = _job(root, 2, complete=True, sealed=True, final=published)
-    for index, folder in enumerate((orphan, newest), 1):
-        stamp = 1_700_000_000 + index
-        os.utime(folder, (stamp, stamp))
-    for item in sorted(published.iterdir()):
-        item.unlink()
-    published.rmdir()
+    root, downloads, published, orphan, newest = _sealed_pair(tmp_path, monkeypatch)
+    _remove_published_output(published)
     real_hash = prune._hash_file
     real_remove = profile_lifecycle._remove_tree
     state = {'removing': False, 'restored': False}
@@ -1843,15 +1799,8 @@ def test_seal_replaced_at_deletion_boundary_refuses_before_mutation(tmp_path, mo
     from spt_desktop import diagnostics, profile_lifecycle
     from test_diagnostics import records
 
-    root, downloads, published = _root(tmp_path, monkeypatch)
-    orphan = _job(root, 1, complete=True, sealed=True, final=published)
-    newest = _job(root, 2, complete=True, sealed=True, final=published)
-    for index, folder in enumerate((orphan, newest), 1):
-        stamp = 1_700_000_000 + index
-        os.utime(folder, (stamp, stamp))
-    for item in sorted(published.iterdir()):
-        item.unlink()
-    published.rmdir()
+    root, downloads, published, orphan, newest = _sealed_pair(tmp_path, monkeypatch)
+    _remove_published_output(published)
     real_fingerprinted = prune._read_json_fingerprinted
     real_remove = profile_lifecycle._remove_tree
     state = {'removing': False, 'replaced': False}

@@ -1203,13 +1203,11 @@ def test_pending_marker_blocks_load_save_and_posting_after_mtime_change(tmp_path
     assert all(marker.exists() for marker in markers)
 
 
-def test_bound_obsolete_marker_does_not_delete_newer_save(tmp_path, monkeypatch):
-    from dataclasses import replace
+def _obsolete_draft(tmp_path, monkeypatch):
     from pathlib import Path
 
     from spt_desktop.audit_program import (
-        _local_obsolete_markers, clear_local_draft, load_local_draft,
-        local_draft_path, save_local_draft,
+        _local_obsolete_markers, clear_local_draft, local_draft_path, save_local_draft,
     )
 
     scope = {'npwp': '0000000000000000', 'year': '2025', 'case_number': 'SYN-A'}
@@ -1227,6 +1225,16 @@ def test_bound_obsolete_marker_does_not_delete_newer_save(tmp_path, monkeypatch)
     monkeypatch.setattr(Path, 'unlink', locked_path_unlink)
     clear_local_draft(path)
     assert all(marker.exists() for marker in markers)
+    return scope, path, old, markers, original_unlink
+
+
+def test_bound_obsolete_marker_does_not_delete_newer_save(tmp_path, monkeypatch):
+    from dataclasses import replace
+    from pathlib import Path
+
+    from spt_desktop.audit_program import load_local_draft, save_local_draft
+
+    scope, path, old, markers, original_unlink = _obsolete_draft(tmp_path, monkeypatch)
 
     def locked_marker_unlink(self, *args, **kwargs):
         if self in markers:
@@ -1297,26 +1305,9 @@ def test_posting_refuses_when_both_marker_slots_hold_obsolete_markers(
     from dataclasses import replace
     from pathlib import Path
 
-    from spt_desktop.audit_program import (
-        _local_obsolete_markers, clear_local_draft, local_draft_path,
-        mark_local_draft_posting, save_local_draft,
-    )
+    from spt_desktop.audit_program import mark_local_draft_posting, save_local_draft
 
-    scope = {'npwp': '0000000000000000', 'year': '2025', 'case_number': 'SYN-A'}
-    path = local_draft_path(tmp_path, **scope)
-    old = draft()
-    save_local_draft(path, old, **scope)
-    markers = _local_obsolete_markers(path)
-    original_unlink = Path.unlink
-
-    def locked_path_unlink(self, *args, **kwargs):
-        if self == path:
-            raise PermissionError('locked draft')
-        return original_unlink(self, *args, **kwargs)
-
-    monkeypatch.setattr(Path, 'unlink', locked_path_unlink)
-    clear_local_draft(path)
-    assert all(marker.exists() for marker in markers)
+    scope, path, old, markers, original_unlink = _obsolete_draft(tmp_path, monkeypatch)
     monkeypatch.setattr(Path, 'unlink', original_unlink)
 
     def locked_marker_unlink(self, *args, **kwargs):
@@ -1342,26 +1333,9 @@ def test_denied_replacement_keeps_obsolete_markers_protecting_previous_generatio
     import os
     from pathlib import Path
 
-    from spt_desktop.audit_program import (
-        _local_obsolete_markers, clear_local_draft, load_local_draft,
-        local_draft_path, save_local_draft,
-    )
+    from spt_desktop.audit_program import load_local_draft, save_local_draft
 
-    scope = {'npwp': '0000000000000000', 'year': '2025', 'case_number': 'SYN-A'}
-    path = local_draft_path(tmp_path, **scope)
-    old = draft()
-    save_local_draft(path, old, **scope)
-    markers = _local_obsolete_markers(path)
-    original_unlink = Path.unlink
-
-    def locked_path_unlink(self, *args, **kwargs):
-        if self == path:
-            raise PermissionError('locked draft')
-        return original_unlink(self, *args, **kwargs)
-
-    monkeypatch.setattr(Path, 'unlink', locked_path_unlink)
-    clear_local_draft(path)
-    assert all(marker.exists() for marker in markers)
+    scope, path, old, markers, original_unlink = _obsolete_draft(tmp_path, monkeypatch)
     previous_bytes = path.read_bytes()
     monkeypatch.setattr(Path, 'unlink', original_unlink)
     original_replace = os.replace

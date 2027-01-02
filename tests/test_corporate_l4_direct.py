@@ -11,6 +11,8 @@ from test_corporate_l4_projection import ROW
 from test_corporate_l11a_observer import open_selected
 from test_json_hybrid_native import browser as browser
 
+from support_corporate_native import observe_direct_refusal, record_direct_probe
+
 GRID = observer.ORIGIN + '/returnsheet/api/loadcit/l4-table-a-grid'
 
 
@@ -43,14 +45,10 @@ class DirectL4(L4Fixture):
     def route(self, route):
         req = route.request
         if req.url == GRID and req.header_value('authorization') is not None:
-            query = req.post_data_json
-            self.requests.append((req.url, req.method))
-            self.direct.append(query['First'])
-            self.direct_queries.append(query)
-            if self.direct_defect == 'http':
-                return route.fulfill(status=503, content_type='application/json', body='{}')
-            if self.direct_defect == 'auth':
-                return route.fulfill(status=403, content_type='application/json', body='{}')
+            query = record_direct_probe(self, req)
+            status = {'http': 503, 'auth': 403}.get(self.direct_defect)
+            if status is not None:
+                return route.fulfill(status=status, content_type='application/json', body='{}')
             if self.direct_defect == 'changed-total':
                 return route.fulfill(content_type='application/json', body=corpus.wire({
                     'IsSuccessful': True, 'Payload': {'TotalRecords': self.total + 1,
@@ -133,18 +131,8 @@ def test_l4_direct_refusal_never_claims_native(browser, tmp_path, monkeypatch, d
             if defect == 'missing-period':
                 fixture.record['source_fields'].pop('TaxPeriodCode')
 
-            def observe():
-                return observer.observe_forms(page, fixture.record, corpus.SCOPE, capture,
-                    approved_digest=fixture.pins[ASSET], max_pages=1 if defect == 'page-cap' else 1000)
-
-            if defect in ('changed-total', 'changed-total-bad-shape'):
-                with pytest.raises(adapter.JsonSafetyError, match='total changed'):
-                    observe()
+            if not observe_direct_refusal(observer, fixture, page, capture, ASSET, defect):
                 return
-            assert observe() is None
-            manifest = capture.drain()
-            if defect == 'auth':
-                assert 'authorization-rejected' in manifest['reasons']
             expected = {
                 'http': [0], 'auth': [0], 'short': [0, 10],
             }.get(defect, [])

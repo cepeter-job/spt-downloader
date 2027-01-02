@@ -5,6 +5,8 @@ from datetime import datetime
 
 import pytest
 
+from support_audit_program import audit_program_data
+
 
 CASE_ID = '00000000-0000-4000-8000-000000000001'
 SUB_PROCESS_ID = '00000000-0000-4000-8000-000000000002'
@@ -41,30 +43,7 @@ def reference_payload(entries=None):
 
 
 def view_payload():
-    from spt_desktop.audit_program_api import DATA_KEYS
-
-    data = {key: [] for key in DATA_KEYS}
-    data.update({
-        'DocumentVersioning': 'Normal',
-        'AuditPurpose': 'COMPLIANCE',
-        'Taxpayer': 'Synthetic taxpayer',
-        'Tin': '0000000000000000',
-        'StartTaxablePeriod': '01012025',
-        'EndTaxablePeriod': '12122025',
-        'WorkingPaperTypeSelectionNormals': ['WP_ICT_CI_GTS'],
-        'WorkingPaperTypeSelection001s': ['WP_ICT_CI_GTS'],
-        'IdentifikasiMasalahDanPosSptTahunanPPhBadanSektorUmumPerdaganganDanJasaYangDiperiksas': [
-            {'ReturnSheetType2Normal': 'ICT_RCITR',
-             'TaxReturnsAccounts2Normal': 'EWS_ICT_CI_GTS_TOT01_ACC01'},
-        ],
-        'UraianIdentifikasiMasalahDanPosSptTahunanPPhBadanSektorUmumPerdaganganDanJasaYangDiperiksas': [
-            {'ReturnSheetType2A': 'ICT_RCITR',
-             'TaxReturnsAccounts2A': 'EWS_ICT_CI_GTS_TOT01_ACC01',
-             'PurposeToAuditTaxReturnAccountOrSubsidiaryAccount2A': None,
-             'AuditMethods2A': None, 'AuditTechnique2As': [],
-             'AuditProcedures2A': None, 'PersonInCharge2A': None},
-        ],
-    })
+    data = audit_program_data()
     return {
         'CaseAggregateIdentifier': CASE_ID,
         'CaseSubProcessIdentifier': SUB_PROCESS_ID,

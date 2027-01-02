@@ -1,4 +1,5 @@
 """Shared JSON primitives; callers own their admissibility and refusal policy."""
+import json
 import re
 
 
@@ -23,3 +24,14 @@ def strict_object_pairs(pairs, duplicate_error):
             raise duplicate_error()
         result[key] = value
     return result
+
+
+def decode_catalog_entries(raw, *, max_bytes, version):
+    """Check the bounded catalog envelope; callers validate the entries."""
+    if len(raw) > max_bytes:
+        return None, 'oversized'
+    document = json.loads(raw)
+    if (not isinstance(document, dict) or set(document) != {'version', 'entries'}
+            or type(document['version']) is not int or document['version'] != version):
+        return None, 'schema'
+    return document['entries'], None

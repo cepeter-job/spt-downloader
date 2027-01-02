@@ -16,6 +16,7 @@ from test_corporate_l3_projection import LABELS, inputs
 from test_corporate_l3_observer import open_selected
 from test_json_hybrid_native import browser as browser
 import support_json_corpus as corpus
+from contextlib import contextmanager
 
 
 def wire(payload):
@@ -706,13 +707,7 @@ def test_hybrid_detail_early_tab_refusal_emits_no_l3b_fallback_reset(
     monkeypatch.setattr(coretax_corporate, '_observe_form_induk', refuse_earlier_tab)
     monkeypatch.setattr(driver, 'capture_detail', dom)
     try:
-        with DetailJsonCapture(fixture.context, fixture.page, fixture.record,
-                               corpus.SCOPE, tmp_path, l3b_api_first=True,
-                               on_attachment_progress=lambda label, done, total,
-                               verified=None, *, mode=None: attachment_events.append(
-                                   (label, done, total, verified, mode))) as capture:
-            page = open_selected(fixture, capture)
-            fixture.prepare(page)
+        with _capture_l3b_progress(fixture, tmp_path, attachment_events) as (capture, page):
             result = driver._hybrid_detail(page, fixture.record, corpus.SCOPE,
                                            tmp_path, capture, 100, None)
             assert result['sections'] == [sentinel]
@@ -754,13 +749,7 @@ def test_hybrid_detail_stop_during_l3b_emits_no_fallback_reset(
     monkeypatch.setattr(pilot, 'native_l3b_rows', rows)
     monkeypatch.setattr(driver, 'capture_detail', dom)
     try:
-        with DetailJsonCapture(fixture.context, fixture.page, fixture.record,
-                               corpus.SCOPE, tmp_path, l3b_api_first=True,
-                               on_attachment_progress=lambda label, done, total,
-                               verified=None, *, mode=None: attachment_events.append(
-                                   (label, done, total, verified, mode))) as capture:
-            page = open_selected(fixture, capture)
-            fixture.prepare(page)
+        with _capture_l3b_progress(fixture, tmp_path, attachment_events) as (capture, page):
             with pytest.raises(driver.CaptureCancelled, match='SYNTHETIC STOP AFTER PROGRESS'):
                 driver._hybrid_detail(page, fixture.record, corpus.SCOPE,
                                       tmp_path, capture, 100, stop)
@@ -804,13 +793,7 @@ def test_hybrid_detail_strict_refusal_emits_no_fallback_reset(
     monkeypatch.setattr(pilot, 'native_l3b_rows', rows)
     monkeypatch.setattr(driver, 'capture_detail', dom)
     try:
-        with DetailJsonCapture(fixture.context, fixture.page, fixture.record,
-                               corpus.SCOPE, tmp_path, l3b_api_first=True,
-                               on_attachment_progress=lambda label, done, total,
-                               verified=None, *, mode=None: attachment_events.append(
-                                   (label, done, total, verified, mode))) as capture:
-            page = open_selected(fixture, capture)
-            fixture.prepare(page)
+        with _capture_l3b_progress(fixture, tmp_path, attachment_events) as (capture, page):
             result = driver._hybrid_detail(page, fixture.record, corpus.SCOPE,
                                            tmp_path, capture, 100, None,
                                            detail_source='json-only')
@@ -1175,3 +1158,15 @@ def test_seed_must_precede_every_adopted_page_in_saved_contract(
                 forms=forms, decoded=result)
     finally:
         fixture.close()
+
+
+@contextmanager
+def _capture_l3b_progress(fixture, tmp_path, attachment_events):
+    with DetailJsonCapture(fixture.context, fixture.page, fixture.record,
+                           corpus.SCOPE, tmp_path, l3b_api_first=True,
+                           on_attachment_progress=lambda label, done, total,
+                           verified=None, *, mode=None: attachment_events.append(
+                               (label, done, total, verified, mode))) as capture:
+        page = open_selected(fixture, capture)
+        fixture.prepare(page)
+        yield capture, page
