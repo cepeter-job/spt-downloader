@@ -294,19 +294,20 @@ def _acquire_single(capture, endpoint, body, identity, check_cancel):
     return acquire(endpoint, body, identity, check_cancel, deadline) is True
 
 
-def _requests_or_acquire(capture, record, scope, endpoint, body, identity, check_cancel, *, grid_identity=None):
+def _requests_or_acquire(capture, record, scope, endpoint, body, identity, check_cancel, *, grid_identity=None, requests_fn=None):
     """Passive requests, or one direct acquire only when the endpoint is absent.
 
     Incomplete/pending observations raise _MasaBindingUnavailable unchanged;
     only _MasaRequestAbsent may dispatch, so a natural request is never duplicated.
     """
+    fn = requests_fn or _requests
     kw = {'identity': grid_identity} if grid_identity else {}
     try:
-        return _requests(_observations(capture, record, scope), endpoint, record['record_id'], **kw)
+        return fn(_observations(capture, record, scope), endpoint, record['record_id'], **kw)
     except _MasaRequestAbsent:
         if not _acquire_single(capture, endpoint, body, identity, check_cancel):
             raise
-        return _requests(_observations(capture, record, scope), endpoint, record['record_id'], **kw)
+        return fn(_observations(capture, record, scope), endpoint, record['record_id'], **kw)
 
 
 def _gate(name):

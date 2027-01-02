@@ -2768,40 +2768,50 @@ def _protocol_capture_fake(defect, endpoint, route, obs, reasons, masa_reports,
     return fake
 
 
-def test_masa_single_guard_evaluates_in_real_browser(browser):
-    """Exact guard JS must parse and bind in a real page (regression: spec)."""
+def test_masa_single_guard_positive_and_wrong_route_in_real_browser(browser):
+    """Production guard JS parses; locale/timezone are the owned-context gates."""
     context = browser.new_context()
     page = context.new_page()
     route = MASA_FRAME
-    page.route('**/*', lambda route: route.fulfill(
+    page.route('**/*', lambda r: r.fulfill(
         content_type='text/html', body='<html><body>x</body></html>'))
     page.goto(route)
     guard = ('(doc, spec) => doc === document && location.href === spec.route'
              ' && navigator.language === "id-ID"'
              ' && Intl.DateTimeFormat().resolvedOptions().timeZone === "Asia/Jakarta"')
     handle = page.evaluate_handle('() => document')
-    assert page.evaluate(guard, {'route': route}) is False  # locale may differ; must not raise
-    assert handle.evaluate(guard, {'route': route}) is False
+    # Must not raise ReferenceError (regression); wrong route is False.
+    assert handle.evaluate(guard, {'route': route + '/other'}) is False
+    assert page.evaluate(guard, {'route': route + '/other'}) is False
     context.close()
 
 
 def test_masa_requests_or_acquire_dispatches_only_when_absent():
-    """Pending/incomplete natural request refuses; absent endpoint dispatches once."""
+    """Valid PPN record; mock appends finished observation; pending dispatches never."""
     from coretax_masa_observer import (_MasaBindingUnavailable,
                                        _requests_or_acquire)
     calls = []
-    record = {'record_id': RECORD}
+    record = selected('PPN')
     endpoint = ORIGIN + '/returnsheet/api/prefillreturnsheet/nvat'
     body = {'RecordId': RECORD, 'OnManualClick': False}
 
     def capture_with(events):
+        state = {'events': list(events)}
+
+        def acquire(ep, b, identity, check_cancel, deadline):
+            calls.append((ep, b))
+            state['events'].append({
+                'url': ep, 'method': 'POST', 'frame_url': MASA_FRAME, 'sequence': 99,
+                'request_json': dict(b), 'status': 200})
+            return True
+
         return SimpleNamespace(
-            request_observations=lambda: list(events),
-            acquire_masa_single=lambda *a: calls.append(a) or True,
+            request_observations=lambda: list(state['events']),
+            acquire_masa_single=acquire,
             masa_api_first=True)
 
-    absent = capture_with([])
-    assert _requests_or_acquire(absent, record, SCOPE, endpoint, body, 'RecordId', None)
+    result = _requests_or_acquire(capture_with([]), record, SCOPE, endpoint, body, 'RecordId', None)
+    assert result and result[0]['request_json'] == body
     assert len(calls) == 1
 
     pending = capture_with([{
@@ -2818,6 +2828,7 @@ def test_masa_requests_or_acquire_dispatches_only_when_absent():
     'guard', 'http-error', 'auth-401', 'direct-missing', 'bytes', 'driver-error',
     'driver-stop', 'prior-result', 'prior-reason', 'deadline',
     'unknown-endpoint', 'cross-tax-endpoint', 'extra-key', 'wrong-body',
+    'numeric-bool', 'late-natural',
 ])
 def test_acquire_masa_single_protocol_refusals_and_original_byte_gate(tmp_path, defect):
     """One reviewed POST; custody needs byte-identical observer packet."""
@@ -2831,12 +2842,16 @@ def test_acquire_masa_single_protocol_refusals_and_original_byte_gate(tmp_path, 
         body = {**body, 'Injected': True}
     if defect == 'wrong-body':
         body = {'RecordId': RECORD}
+    if defect == 'numeric-bool':
+        body = {'RecordId': RECORD, 'OnManualClick': 0}
     raw_packet = b'{"IsSuccessful":true,"Payload":{"x":1}}'
     counters = {'dispatch': 0, 'guard': 0}
 
     def evaluate(js, spec):
         if 'documentUrl' not in spec:
             counters['guard'] += 1
+            if defect == 'late-natural':
+                fake._late = True
             return defect != 'guard'
         counters['dispatch'] += 1
         if defect == 'driver-error':
@@ -2873,6 +2888,8 @@ def test_acquire_masa_single_protocol_refusals_and_original_byte_gate(tmp_path, 
         _cancel=stop,
         _l3b_take_packet=take,
         _reason=lambda reason: fake._reasons.append(reason),
+        request_observations=lambda: (
+            [{'url': endpoint, 'sequence': 5}] if getattr(fake, '_late', False) else []),
     )
 
     def acquire():

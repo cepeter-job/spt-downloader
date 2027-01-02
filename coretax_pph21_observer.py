@@ -8,7 +8,7 @@ from coretax_observer_gate import record_gate
 from coretax_build_pins import resolve_role_url
 from coretax_corporate import _BUILD_HASH, _tabs, _turn_grid, _native_panel, _auto_refresh_build_pins
 from coretax_pph21_json_bindings import BRANCH_SUMMARY_NAME, BRANCH_SUMMARY_ENDPOINT, BRANCH_SUMMARY_HEADERS
-from coretax_masa_observer import (TABLE, _PPN_MAIN_BUILD_HASH, _observations, _pages,
+from coretax_masa_observer import (TABLE, _PPN_MAIN_BUILD_HASH, _observations, _pages, _requests,
                                    _acquire_or_reacquire, _requests_or_acquire, _MasaBindingUnavailable,
                                    _failure_gate, _masa_ignored_sequences,
                                    _reference_order_build,
@@ -221,6 +221,12 @@ _REFERENCE_GET = r'''async url => {
 }'''
 
 
+def _pph21_requests_or_acquire(capture, record, scope, endpoint, body, identity, check_cancel, *, grid_identity=None):
+    """PPh21 seam: pass this module's ``_requests`` so existing test patches still apply."""
+    return _requests_or_acquire(capture, record, scope, endpoint, body, identity, check_cancel,
+                                grid_identity=grid_identity, requests_fn=_requests)
+
+
 def _gate(name):
     """Record which strict gate refused native coverage (fixed enum only)."""
     return record_gate('pph21.observer_gate', 'pph21_observer_gate', name)
@@ -350,7 +356,7 @@ def observe_pph21_forms(page, record, scope, capture, *, max_pages=1000, check_c
                     return _field_gate(name, fields)
                 stage = 'branch_request'
                 try:
-                    requests = _requests_or_acquire(capture, record, scope, BRANCH_SUMMARY_ENDPOINT,
+                    requests = _pph21_requests_or_acquire(capture, record, scope, BRANCH_SUMMARY_ENDPOINT,
                         {'ReturnSheetRecordId': record['record_id']},
                         'ReturnSheetRecordId', check_cancel, grid_identity='ReturnSheetRecordId')
                 except _MasaBindingUnavailable:
@@ -387,7 +393,7 @@ def observe_pph21_forms(page, record, scope, capture, *, max_pages=1000, check_c
                 endpoint = ORIGIN + '/returnsheet/api/prefillreturnsheet/article-2126'
                 from coretax_json_capture import _masa_primary_body
                 try:
-                    requests = _requests_or_acquire(capture, record, scope, endpoint,
+                    requests = _pph21_requests_or_acquire(capture, record, scope, endpoint,
                         _masa_primary_body('PPh Pasal 21/26', record['record_id']),
                         'RecordId', check_cancel)
                 except _MasaBindingUnavailable:
