@@ -4447,6 +4447,8 @@ class _MasaGridMixin:
                 self, endpoint, seed, raw, total, max_pages, ppn_normal_vat, self.record_id,
                 initial['sequence'], spec, bound, guarded_evaluate, deadline, check_cancel,
                 set_gate)
+            if plan_result is None:
+                return False
             first_page, queries, expected_queries, page_size = plan_result
             if first_page is None:
                 return False

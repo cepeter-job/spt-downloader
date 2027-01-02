@@ -2715,8 +2715,12 @@ def _protocol_record_request(defect, q, obs, observation, route):
         obs.append(observation(q, len(obs) + 1, frame_url=route + '/other'))
     elif defect == 'inventory-status':
         obs.append(observation(q, len(obs) + 1, status=500))
+    elif defect == 'probe-unattributable' and q['Rows'] == 100:
+        pass
     else:
         obs.append(observation(q, len(obs) + 1))
+        if defect == 'extra-request':
+            obs.append(observation(q, len(obs) + 1))
 
 
 def _protocol_marker_value(defect, total, clock, counters):
@@ -2769,6 +2773,7 @@ def _protocol_capture_fake(defect, endpoint, route, obs, reasons, masa_reports,
         _masa_direct_attempted=set(),
         _masa_direct_attempt_pages={},
         _masa_direct_attempt_totals={},
+        _masa_ignored_pages={},
         on_attachment_progress=lambda label, done, total, verified=None, *, mode=None:
             masa_reports.append((label, done, total, verified, mode)),
         _masa_progress_label=None,
@@ -2981,6 +2986,7 @@ def test_acquire_masa_single_protocol_refusals_and_original_byte_gate(tmp_path, 
     'prior-result', 'prior-reason', 'locale', 'timezone', 'stale-document', 'stale-transport',
     'rows-drift', 'inventory-method', 'inventory-frame', 'inventory-status', 'grouped-marker',
     'failed-seed', 'pre-reentry-replacement', 'payload-stop', 'seed-plan-stop',
+    'probe-stopped', 'probe-unattributable',
 ])
 def test_acquire_masa_grid_protocol_refusals_and_original_byte_gate(monkeypatch, tmp_path, defect):
     """Fast protocol doubles cover every refusal boundary of acquire_masa_grid."""
@@ -2994,7 +3000,7 @@ def test_acquire_masa_grid_protocol_refusals_and_original_byte_gate(monkeypatch,
     seed = {
         'ReturnSheetRecordId': FOREIGN if defect == 'identity' else (999 if defect == 'non-str-identity' else RECORD),
         'First': 100 if defect == 'overflow' else 0,
-        'Rows': 50,
+        'Rows': 10 if defect in ('probe-stopped', 'probe-unattributable') else 50,
         'Filters': [],
         'SortField': '',
         'SortOrder': 1,
@@ -3010,15 +3016,20 @@ def test_acquire_masa_grid_protocol_refusals_and_original_byte_gate(monkeypatch,
     if defect in ('between-pages', 'marker-mismatch', 'marker-unparsed', 'marker-deadline', 'subms-deadline'):
         monkeypatch.setattr('coretax_json_capture.time', SimpleNamespace(monotonic=fake_monotonic))
 
-    def wire(first):
+    def wire(first, rows=50):
         if defect == 'empty-null':
             data = None
         elif defect == 'non-dict-row':
-            data = ['bad-row'] * min(50, total - first)
+            data = ['bad-row'] * min(rows, total - first)
         else:
-            data = [{}] * max(0, min(50, total - first))
+            data = [{}] * max(0, min(rows, total - first))
         payload = {'Data': data, 'TotalRecords': total, 'Index': 1 if defect == 'payload' else None}
         return json.dumps({'IsSuccessful': True, 'Payload': payload}).encode()
+
+    def probe_wire():
+        return json.dumps({'IsSuccessful': True, 'Payload': {
+            'Data': [{'X': 1}] * min(100, total), 'TotalRecords': total,
+            'Index': None}}).encode()
 
     def observation(q, sequence, **overrides):
         item = {
@@ -3059,9 +3070,11 @@ def test_acquire_masa_grid_protocol_refusals_and_original_byte_gate(monkeypatch,
         q = spec['body']
         _protocol_record_request(defect, q, obs, observation, route)
         fake._seen += 1
-        if defect == 'extra-request':
-            obs.append(observation(q, len(obs) + 1))
-        raw = wire(q['First']).decode()
+        if defect == 'probe-stopped':
+            return {'status': 503}
+        if defect == 'probe-unattributable' and q['Rows'] == 100:
+            return {'status': 200, 'raw': probe_wire().decode()}
+        raw = wire(q['First'], q['Rows']).decode()
         return {'status': 200, 'raw': raw + ' ' if defect == 'bytes' else raw}
 
     def take(url, q, method, deadline, check_cancel, *, after):
@@ -3072,7 +3085,9 @@ def test_acquire_masa_grid_protocol_refusals_and_original_byte_gate(monkeypatch,
             clock[0] = 31.0
         if defect == 'payload-stop' and counters['take'] >= 2:
             counters['payload_ready'] = True
-        return wire(q['First'])
+        if defect == 'probe-unattributable' and q['Rows'] == 100:
+            return probe_wire()
+        return wire(q['First'], q['Rows'])
 
     def stop(*args):
         counters['cancel'] += 1
@@ -3127,7 +3142,7 @@ def test_acquire_masa_grid_protocol_refusals_and_original_byte_gate(monkeypatch,
         'http-error', 'auth-401', 'direct-missing', 'bytes', 'final-owner', 'extra-request',
         'cleanup', 'driver-stop', 'driver-binding', 'stale-transport', 'between-pages',
         'rows-drift', 'inventory-method', 'inventory-frame', 'inventory-status', 'failed-seed',
-        'payload-stop',
+        'payload-stop', 'probe-stopped', 'probe-unattributable',
     ) else 0)
     assert counters['dispatch'] == expected_dispatch
     assert masa_reports == _expected_protocol_masa_progress(defect)
@@ -3158,7 +3173,8 @@ def test_acquire_masa_grid_protocol_refusals_and_original_byte_gate(monkeypatch,
         'stale-document': 'stale_document', 'stale-transport': 'stale_document',
         'grouped-marker': 'verified', 'failed-seed': 'verified',
         'pre-reentry-replacement': 'initial_request', 'payload-stop': 'page_payload',
-        'seed-plan-stop': 'page_plan',
+        'seed-plan-stop': 'page_plan', 'probe-stopped': 'page_size_probe',
+        'probe-unattributable': 'page_size_probe',
     }[defect]
     assert emitted[0]['masa_direct_gate'] == expected_gate
     if defect == 'cleanup':
