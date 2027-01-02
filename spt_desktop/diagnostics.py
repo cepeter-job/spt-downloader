@@ -51,7 +51,7 @@ EVENTS = frozenset({
     'masa.ppn_direct_acquisition', 'masa.unifikasi_direct_acquisition', 'pph21.direct_acquisition',
     'masa.direct_acquisition_refused', 'masa.direct_grid_cleanup_failed', 'masa.seed_reacquired',
     'masa.direct_single_acquisition',
-    'json.request_failed',
+    'json.request_failed', 'json.response_rejected',
     'table.dom_read_failed', 'table.state_read_failed', 'table.identity_refused', 'table.page_timing',
     'table.initial_loading', 'table.reset_timing', 'table.first_page_timing',
     'table.browser_rpc_probe', 'table.existing_rpc_started', 'table.existing_rpc_timing',
@@ -401,7 +401,10 @@ ENUMS = {
         'unifikasi_list_i_bpnr', 'unifikasi_list_ii_sp', 'unifikasi_list_ii_cy',
         'unifikasi_attachment_i', 'masa_reference', 'other', 'ppn_primary',
         'ppn_la1', 'ppn_la2', 'ppn_lb1', 'ppn_lb2', 'ppn_lb3', 'ppn_lc', 'ppn_lc_footer',
-        'pph21_primary', 'pph21_branch_summary'}),
+        'pph21_primary', 'pph21_branch_summary', 'corporate_primary', 'corporate_load',
+        'corporate_reference', 'corporate_tin_lookup'}),
+    'json_response_error_category': frozenset({
+        'syntax', 'encoding', 'strict_policy', 'nesting', 'decoder_value', 'privacy_inspection'}),
     'build_source': frozenset({'main', 'article', 'ppn_chunk', 'unifikasi_chunk',
                                'corporate', 'vendor', 'pdf_guard', 'overlay'}),
     'refresh_asset': frozenset({'cit', 'main', 'vendor', 'l1', 'l2', 'l3', 'other', 'overlay'}),
@@ -668,58 +671,22 @@ def _error_summary(error):
     return result
 
 
-def _bounded_int_fields(fields, result, names, limit):
-    """Copy each non-negative integer field at or below ``limit`` unchanged."""
+def _bounded_int_fields(fields, result, names, limit, *, minimum=0):
+    """Copy integer fields within the inclusive bounds unchanged."""
     for name in names:
         value = fields.get(name)
-        if type(value) is int and 0 <= value <= limit:
+        if type(value) is int and minimum <= value <= limit:
             result[name] = value
 
 
-def _safe_fields(fields):
-    # Pilih field aman dari allowlist; jangan ubah objek/pesan bebas menjadi teks
-    # karena nilainya dapat memuat identitas pajak atau rahasia autentikasi.
-    result = {}
-    for name, allowed in ENUMS.items():
-        value = fields.get(name)
-        if type(value) is str and value in allowed:
-            result[name] = value
-    _bounded_int_fields(fields, result, COUNTERS, 10_000_000)
-    _bounded_int_fields(fields, result,
-                        ('mpn_request_first', 'mpn_request_rows', 'mpn_response_total',
-                         'mpn_expected_rows', 'mpn_actual_rows'), 999_999_999)
-    filter_mask = fields.get('mpn_filter_default_mask')
-    if type(filter_mask) is int and 0 <= filter_mask <= 63:
-        result['mpn_filter_default_mask'] = filter_mask
-    catalog_mask = fields.get('mpn_catalog_type_mask')
-    if type(catalog_mask) is int and 0 <= catalog_mask <= 15:
-        result['mpn_catalog_type_mask'] = catalog_mask
-    _bounded_int_fields(fields, result,
-                        ('kkp_ram_total_bytes', 'kkp_ram_free_bytes', 'kkp_commit_limit_bytes',
-                         'kkp_commit_available_bytes', 'kkp_chromium_working_set_bytes',
-                         'kkp_chromium_private_bytes'), 1 << 50)
-    _bounded_int_fields(fields, result,
-                        ('kkp_owned_processes', 'kkp_chromium_processes', 'kkp_observed_remaining',
-                         'kkp_identity_unknown'), 256)
-    for name, limit in (('kkp_cpu_percent', 100), ('kkp_page_reads_sec', 10_000_000),
-                        ('kkp_pages_input_sec', 10_000_000)):
+def _rounded_numeric_fields(fields, result, names, limit):
+    for name in names:
         value = fields.get(name)
         if type(value) in (int, float) and 0 <= value <= limit:
             result[name] = round(value, 2)
-    attempt = fields.get('runtime_resource_attempt')
-    if type(attempt) is int and 1 <= attempt <= 5:
-        result['runtime_resource_attempt'] = attempt
-    # Per-table passive RPC dispatch/timing pair index, not a source row ID.
-    rpc_sequence = fields.get('table_rpc_sequence')
-    if type(rpc_sequence) is int and 1 <= rpc_sequence <= 48:
-        result['table_rpc_sequence'] = rpc_sequence
-    # Bounded aggregate disk estimate; never emit the candidate IDs or paths.
-    estimate = fields.get('estimated_bytes')
-    if type(estimate) is int and 0 <= estimate <= 1 << 50:
-        result['estimated_bytes'] = estimate
-    mismatch_count = fields.get('mpn_parent_mismatch_count')
-    if type(mismatch_count) is int and 1 <= mismatch_count <= 7:
-        result['mpn_parent_mismatch_count'] = mismatch_count
+
+
+def _safe_token_lists(fields, result):
     # Comma-joined corporate sheet names, drawn only from the fixed FORMS enum.
     missing_forms = fields.get('corporate_missing_forms')
     if type(missing_forms) is str:
@@ -737,34 +704,56 @@ def _safe_fields(fields):
         if (tokens and len(tokens) <= 64 and len(set(tokens)) == len(tokens)
                 and all(token.isalnum() and len(token) <= 120 for token in tokens)):
             result[name] = ','.join(tokens)
-    readiness_budget = fields.get('mpn_readiness_budget_ms')
-    if type(readiness_budget) in (int, float) and 0 <= readiness_budget <= 5000:
-        result['mpn_readiness_budget_ms'] = round(readiness_budget, 2)
-    for name in ('exit_code',):
+
+
+def _safe_fields(fields):
+    # Pilih field aman dari allowlist; jangan ubah objek/pesan bebas menjadi teks
+    # karena nilainya dapat memuat identitas pajak atau rahasia autentikasi.
+    result = {}
+    for name, allowed in ENUMS.items():
         value = fields.get(name)
-        if type(value) is int and -(2 ** 31) <= value < 2 ** 32:
+        if type(value) is str and value in allowed:
             result[name] = value
-    for name in ('table_click_ms', 'table_poll_ms', 'table_idle_ms', 'table_verify_ms', 'table_dom_ms',
-                 'table_advance_renderer_ms', 'table_dom_renderer_ms',
-                 'table_rpc_renderer_ms', 'table_rpc_residual_ms',
-                 'table_rpc_thread_cpu_ms', 'table_rpc_direct_child_cpu_ms',
-                 'table_rpc_nested_child_cpu_ms', 'table_first_page_last_finish_ms',
-                 'kkp_guard_route_ms', 'kkp_guard_frame_ms', 'kkp_guard_rpc_ms',
-                 'kkp_guard_renderer_ms', 'kkp_guard_residual_ms',
-                 'kkp_eval_ms', 'kkp_script_ms', 'kkp_fetch_headers_ms',
-                 'kkp_fetch_body_ms', 'kkp_fetch_ms', 'kkp_eval_residual_ms',
-                 'kkp_resource_duration_ms', 'kkp_resource_ttfb_ms', 'kkp_resource_body_ms',
-                 'kkp_body_await_residual_ms', 'kkp_renderer_gap_ms',
-                 'mpn_filter_renderer_ms', 'mpn_filter_residual_ms'):
-        value = fields.get(name)
-        if type(value) in (int, float) and 0 <= value <= 604_800_000:
-            result[name] = round(value, 2)
-    status = fields.get('cli_http_status')
-    if type(status) is int and 100 <= status <= 599:
-        result['cli_http_status'] = status
-    value = fields.get('duration_ms')
-    if type(value) in (int, float) and 0 <= value <= 604_800_000:
-        result['duration_ms'] = round(value, 2)
+    _bounded_int_fields(fields, result, COUNTERS, 10_000_000)
+    _bounded_int_fields(fields, result,
+                        ('mpn_request_first', 'mpn_request_rows', 'mpn_response_total',
+                         'mpn_expected_rows', 'mpn_actual_rows'), 999_999_999)
+    _bounded_int_fields(fields, result, ('mpn_filter_default_mask',), 63)
+    _bounded_int_fields(fields, result, ('mpn_catalog_type_mask',), 15)
+    _bounded_int_fields(fields, result,
+                        ('kkp_ram_total_bytes', 'kkp_ram_free_bytes', 'kkp_commit_limit_bytes',
+                         'kkp_commit_available_bytes', 'kkp_chromium_working_set_bytes',
+                         'kkp_chromium_private_bytes'), 1 << 50)
+    _bounded_int_fields(fields, result,
+                        ('kkp_owned_processes', 'kkp_chromium_processes', 'kkp_observed_remaining',
+                         'kkp_identity_unknown'), 256)
+    _rounded_numeric_fields(fields, result, ('kkp_cpu_percent',), 100)
+    _rounded_numeric_fields(fields, result, ('kkp_page_reads_sec', 'kkp_pages_input_sec'), 10_000_000)
+    _bounded_int_fields(fields, result, ('runtime_resource_attempt',), 5, minimum=1)
+    # Per-table passive RPC dispatch/timing pair index, not a source row ID.
+    _bounded_int_fields(fields, result, ('table_rpc_sequence',), 48, minimum=1)
+    # Bounded aggregate disk estimate; never emit the candidate IDs or paths.
+    _bounded_int_fields(fields, result, ('estimated_bytes',), 1 << 50)
+    _bounded_int_fields(fields, result, ('mpn_parent_mismatch_count',), 7, minimum=1)
+    _safe_token_lists(fields, result)
+    _rounded_numeric_fields(fields, result, ('mpn_readiness_budget_ms',), 5_000)
+    _bounded_int_fields(fields, result, ('exit_code',), 2 ** 32 - 1, minimum=-(2 ** 31))
+    _rounded_numeric_fields(fields, result, (
+        'table_click_ms', 'table_poll_ms', 'table_idle_ms', 'table_verify_ms', 'table_dom_ms',
+        'table_advance_renderer_ms', 'table_dom_renderer_ms',
+        'table_rpc_renderer_ms', 'table_rpc_residual_ms',
+        'table_rpc_thread_cpu_ms', 'table_rpc_direct_child_cpu_ms',
+        'table_rpc_nested_child_cpu_ms', 'table_first_page_last_finish_ms',
+        'kkp_guard_route_ms', 'kkp_guard_frame_ms', 'kkp_guard_rpc_ms',
+        'kkp_guard_renderer_ms', 'kkp_guard_residual_ms',
+        'kkp_eval_ms', 'kkp_script_ms', 'kkp_fetch_headers_ms',
+        'kkp_fetch_body_ms', 'kkp_fetch_ms', 'kkp_eval_residual_ms',
+        'kkp_resource_duration_ms', 'kkp_resource_ttfb_ms', 'kkp_resource_body_ms',
+        'kkp_body_await_residual_ms', 'kkp_renderer_gap_ms',
+        'mpn_filter_renderer_ms', 'mpn_filter_residual_ms',
+    ), 604_800_000)
+    _bounded_int_fields(fields, result, ('cli_http_status', 'json_response_http_status'), 599, minimum=100)
+    _rounded_numeric_fields(fields, result, ('duration_ms',), 604_800_000)
     _bounded_int_fields(fields, result,
                         ('kkp_response_chars', 'kkp_resource_encoded_bytes',
                          'kkp_resource_decoded_bytes'), 1 << 30)

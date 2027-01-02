@@ -37,6 +37,19 @@ Remove-Item Env:SPT_LOG_LEVEL
 
 `SPT_LOG_LEVEL=OFF` disables new diagnostics, **not** verification, workbook audit, checkpoints, or security checks. Unknown values fall back to INFO. For an alternative diagnostics location, set `SPT_LOG_ROOT` to a dedicated absolute directory; files go into its `logs` subfolder. Do not choose a folder that contains tax results/profiles. Relative roots or symlinks/junctions/reparse points are rejected. The Linux CLI default uses `~/.local/state/spt-downloader/logs`.
 
+## Rejected detail JSON responses
+
+If a detail capture reports `invalid-json`, look for `json.response_rejected`
+in the matching worker or CLI log. The warning includes `failed_endpoint_role`,
+`json_response_http_status` (an integer from 100 to 599, when available), and
+`json_response_error_category`. `strict_policy` covers duplicate keys and
+non-finite numbers. `privacy_inspection` means inspection could not finish
+after decoding. Other categories are `syntax`, `encoding`, `nesting`, and
+`decoder_value`. For PPh Badan, the endpoint role distinguishes the main
+form, the `loadcit` route family, reviewed reference data, and TIN lookup.
+Unmatched routes use `other`. The event contains no raw response, URL or
+exception text.
+
 <a id="akuisisi-halaman-langsung-l4-di-cli"></a>
 ## L4 direct page acquisition in the CLI
 
