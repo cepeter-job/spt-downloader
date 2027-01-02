@@ -473,15 +473,15 @@ class SettingsDialog(_SettingsLayout, _StorageMaintenance, QDialog):
         diagnostics.record('settings.failed', level='ERROR', error=error)
         self.status.setText(copy_text('settings.message.tema.gagal.diterapkan'))
 
-    def _save_preferences(self, preferences):
+    def _save_preferences(self, preferences, *, active_theme=None):
         try:
             save_preferences(self.workspace, preferences)
         except OSError as error:
             self._save_failed(error)
             return False
-        self.preferences = preferences
+        self.preferences = dict(preferences, theme=self._applied_theme if active_theme else preferences['theme'])
         self.pending_vault_change = None
-        self.apply_preferences(preferences)
+        self.apply_preferences(self.preferences)
         self._refresh_storage()
         self.status.setText(copy_text('settings.status.pengaturan.disimpan.akun.tersimpan.akan'))
         return True
@@ -516,9 +516,8 @@ class SettingsDialog(_SettingsLayout, _StorageMaintenance, QDialog):
         stored = load_preferences(self.workspace)
         persisted = dict(self.preferences, identifier='', theme=stored['theme'])
         active_theme = self._applied_theme
-        if self._save_preferences(persisted):
+        if self._save_preferences(persisted, active_theme=True):
             self._applied_theme = active_theme
-            self.apply_preferences(dict(self.preferences, theme=active_theme))
             self.status.setText(copy_text('settings.status.login.satu.yang.disimpan.sudah'))
 
     def _question(self, title, body):
