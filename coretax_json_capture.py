@@ -4310,16 +4310,37 @@ class _MasaSingleMixin:
                 duration_ms=(time.monotonic() - started) * 1000)
 
 
+def _masa_grid_admission(capture, table, record, endpoint, role):
+    """Return the first admission gate that refuses, or None when admitted."""
+    if role is None:
+        return 'endpoint_role'
+    if not capture.masa_api_first:
+        return 'family_opt_in'
+    if capture._result is not None or capture._reasons:
+        return 'session'
+    capture._note_masa_direct_attempt(endpoint)
+    if record['record_id'] != capture.record_id:
+        return 'record_identity'
+    if table.page is not capture._bound:
+        return 'binding'
+    if capture._masa_document is None:
+        return 'document'
+    if getattr(capture.context, '_spt_financial_route_policy', None) != 'service_workers_blocked':
+        return 'route_policy'
+    return None
+
+
+def _masa_record_direct_result(capture, endpoint, pages, total):
+    attempt_pages = getattr(capture, '_masa_direct_attempt_pages', None)
+    if attempt_pages is not None:
+        attempt_pages[endpoint] = pages
+    attempt_totals = getattr(capture, '_masa_direct_attempt_totals', None)
+    if type(total) is int and attempt_totals is not None:
+        attempt_totals[endpoint] = total
+
+
 class _MasaGridMixin:
     """Cohesive DetailJsonCapture behavior; no instance state of its own."""
-
-    def _record_masa_direct_result(self, endpoint, pages, total):
-        attempt_pages = getattr(self, '_masa_direct_attempt_pages', None)
-        if attempt_pages is not None:
-            attempt_pages[endpoint] = pages
-        attempt_totals = getattr(self, '_masa_direct_attempt_totals', None)
-        if type(total) is int and attempt_totals is not None:
-            attempt_totals[endpoint] = total
 
     def acquire_masa_grid(self, table, record, endpoint, max_pages, check_cancel, deadline):
         """Acquire missing Masa/PPh21 grid pages from one admitted natural seed.
@@ -4346,27 +4367,9 @@ class _MasaGridMixin:
         self._cancel(check_cancel)
         try:
             self._verify_binding()
-            if role is None:
-                gate = 'endpoint_role'
-                return False
-            if not self.masa_api_first:
-                gate = 'family_opt_in'
-                return False
-            if self._result is not None or self._reasons:
-                gate = 'session'
-                return False
-            self._note_masa_direct_attempt(endpoint)
-            if record['record_id'] != self.record_id:
-                gate = 'record_identity'
-                return False
-            if table.page is not self._bound:
-                gate = 'binding'
-                return False
-            if self._masa_document is None:
-                gate = 'document'
-                return False
-            if getattr(self.context, '_spt_financial_route_policy', None) != 'service_workers_blocked':
-                gate = 'route_policy'
+            refused = _masa_grid_admission(self, table, record, endpoint, role)
+            if refused is not None:
+                gate = refused
                 return False
             gate = 'owner'
             owner = table.element_handle(timeout=1000)
@@ -4495,7 +4498,7 @@ class _MasaGridMixin:
             return False
         finally:
             self._masa_last_gate = gate
-            self._record_masa_direct_result(endpoint, pages, total)
+            _masa_record_direct_result(self, endpoint, pages, total)
             if owner is not None:
                 try:
                     owner.dispose()

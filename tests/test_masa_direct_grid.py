@@ -2782,8 +2782,6 @@ def _protocol_capture_fake(defect, endpoint, route, obs, reasons, masa_reports,
     )
     fake._note_masa_direct_attempt = MethodType(
         DetailJsonCapture._note_masa_direct_attempt, fake)
-    fake._record_masa_direct_result = MethodType(
-        DetailJsonCapture._record_masa_direct_result, fake)
     fake._notify_attachment_progress = MethodType(
         DetailJsonCapture._notify_attachment_progress, fake)
     fake.report_masa_grid_progress = MethodType(
