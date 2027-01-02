@@ -64,3 +64,5 @@ app/
 /spt_desktop/_ui_copy_generated.py
 # Generated from resources/ui/*.qss at build time.
 /spt_desktop/_ui_style_generated.py
+# Local agent-plan scratch (superpowers SDD workspaces).
+.superpowers/

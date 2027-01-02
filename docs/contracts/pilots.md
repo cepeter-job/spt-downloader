@@ -4,9 +4,9 @@
 
 ## Corporate L3-B native API-first acquisition (experimental)
 
-Separate opt-in fresh owned CLI path --spt-badan-only --detail-source
-json-first --l3b-api-first preserves corporate-l3-v1 original-body
-contract. Before dispatch, verify observed first-page query, exact DOM seed,
+For a fresh owned CLI run, `--spt-only badan --detail-source json-first
+--l3b-api-first` preserves the `corporate-l3-v1` original-body contract.
+Before dispatch, verify observed first-page query, exact DOM seed,
 row count, headers, footer spans and two domestic amounts against held
 original grid/footer/catalog packets. For exact tax-type catalog GET,
 preserve each observed original response and require byte-for-byte
@@ -49,15 +49,6 @@ refusal uses existing whole-return json-first DOM fallback. Fatal
 identity/privacy/auth errors and Stop remain fatal. Keep defaults and GUI
 behavior unchanged. Require live acceptance before removing opt-in or
 widening page size.
-
-argparse still recognizes retired `--pilot-l3b-direct-api` flag but
-rejects it with exit status 2 and migration notice before browser starts.
-Old DOM-only L3-B comparison pilot captured fresh Corporate table through
-DOM and compared direct reads against reconciled table. It does not
-alias JSON-first `--l3b-api-first` native API-first path, which
-acquires pages from verified original API responses under native contract
-above. Use `--spt-badan-only --detail-source json-first --l3b-api-first` for
-native acquisition.
 
 ## L9 group-aware read initialization (experimental)
 

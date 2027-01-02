@@ -75,16 +75,6 @@ def run_json_sha256(value):
     return digest.digest()
 
 
-def encode_run_json(value):
-    """Return one bounded checkpoint in memory for compatibility and tests.
-
-    Production file writers use ``write_run_json`` instead. This helper still
-    checks the bound while iterating chunks, but returning bytes necessarily
-    materializes the final compact result.
-    """
-    return b''.join(iter_run_json_bytes(value))
-
-
 def read_bounded_bytes(stream, *, max_bytes, overflow):
     """Read at most ``max_bytes + 1`` bytes, refusing past the bound."""
     raw = stream.read(max_bytes + 1)

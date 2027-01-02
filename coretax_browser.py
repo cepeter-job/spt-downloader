@@ -3540,13 +3540,13 @@ class _ListObserverResponseMixin:
         try:
             sent = request.header_value('x-dgt-code')
             body = request.post_data
+            if not isinstance(sent, str) or not isinstance(body, str) or not sent:
+                return
+            # Only the portal's own POSTs carry the checksum; plain page traffic
+            # without the header stays unobserved instead of failing the gate.
+            self.dgt_code_check = 'verified' if _dgt_code_matches(sent, body) else 'mismatch'
         except Exception:
             return
-        # Only the portal's own POSTs carry the checksum; plain page traffic
-        # without the header stays unobserved instead of failing the gate.
-        if not isinstance(sent, str) or not isinstance(body, str) or not sent:
-            return
-        self.dgt_code_check = 'verified' if _dgt_code_matches(sent, body) else 'mismatch'
 
     def on_request(self, request):
         # Evaluate replacement navigation before grid-admission early returns:
@@ -3567,10 +3567,12 @@ class _ListObserverResponseMixin:
                 or len(self.pending) >= 128):
             self._fail_navigation()
             return
+        # Take custody before the optional header read: Playwright dispatches
+        # events while that RPC waits, so the response can arrive reentrantly.
+        self.pending[id(request)] = request
         # Calibration only for an admitted same-navigation, same-taxpayer POST;
         # a foreign or stale request must never set the checksum verdict.
         self._calibrate_dgt_code(request)
-        self.pending[id(request)] = request
 
     def on_request_failed(self, request):
         self.pending.pop(id(request), None)
@@ -5787,23 +5789,18 @@ def read_detail_checkpoint(path, record, scope, *, detail_source='dom'):
             raise JsonSafetyError('Checkpoint JSON source does not match the requested mode')
         if audit.get('capture') is not None or audit['used'] == 'json':
             from coretax_json_capture import checkpoint_bodies
+            packets = checkpoint_bodies(path.parent.parent, audit.get('capture'), saved, scope)
             if audit['used'] == 'json' and record['meta'].get('Jenis Pajak') == 'PPh Badan':
-                from coretax_build_pins import historical_corporate_replay
-                # Full custody and current projection checks remain mandatory.
-                with historical_corporate_replay(audit.get('capture')):
-                    packets = checkpoint_bodies(path.parent.parent, audit.get('capture'), saved, scope)
-                    _revalidate_corporate_checkpoint(saved, record, scope, audit, packets)
-            else:
-                packets = checkpoint_bodies(path.parent.parent, audit.get('capture'), saved, scope)
-                if (saved.get('capture_complete') is True and audit['used'] == 'dom'
-                        and record['meta'].get('Jenis Pajak') == 'PPh Badan'):
-                    totals = {}
-                    _check_corporate_request_identities([p['context'] for p in packets], record, scope)
-                    for _ in _track_l9_original_totals(packets, record, scope, saved.get('detail_url'), totals):
-                        pass
-                    _reconcile_l9_dom(saved, totals)
-                    if saved.get('capture_complete') is not True:
-                        raise JsonSafetyError('Corporate DOM checkpoint contradicts verified L9 totals; use a new output folder')
+                _revalidate_corporate_checkpoint(saved, record, scope, audit, packets)
+            elif (saved.get('capture_complete') is True and audit['used'] == 'dom'
+                    and record['meta'].get('Jenis Pajak') == 'PPh Badan'):
+                totals = {}
+                _check_corporate_request_identities([p['context'] for p in packets], record, scope)
+                for _ in _track_l9_original_totals(packets, record, scope, saved.get('detail_url'), totals):
+                    pass
+                _reconcile_l9_dom(saved, totals)
+                if saved.get('capture_complete') is not True:
+                    raise JsonSafetyError('Corporate DOM checkpoint contradicts verified L9 totals; use a new output folder')
         if audit['used'] == 'json':
             from coretax_pdf import pdf_custody
             probe = {'npwp': scope[0], 'year': scope[1], 'year_basis': scope[2],

@@ -260,19 +260,9 @@ def test_owned_api_first_captures_original_packets_without_dom_page_turn(
 @pytest.mark.parametrize('mode', ['dom', 'json-only'])
 def test_api_first_cli_requires_json_first(mode, capsys):
     with pytest.raises(SystemExit) as error:
-        coretax._main(['--spt-badan-only', '--detail-source', mode, '--l3b-api-first'])
+        coretax._main(['--spt-only', 'badan', '--detail-source', mode, '--l3b-api-first'])
     assert error.value.code == 2
     assert '--l3b-api-first requires fresh' in capsys.readouterr().err
-
-
-def test_retired_dom_pilot_flag_rejected_with_migration_notice(capsys):
-    with pytest.raises(SystemExit) as error:
-        coretax._main(['--pilot-l3b-direct-api'])
-    assert error.value.code == 2
-    message = capsys.readouterr().err
-    assert '--pilot-l3b-direct-api is retired' in message
-    assert '--l3b-api-first' in message
-    assert 'different capture path, not an alias' in message
 
 
 @pytest.mark.parametrize('mode', ['seed_mismatch', 'footer_mismatch', 'http', 'duplicate', 'auth'])

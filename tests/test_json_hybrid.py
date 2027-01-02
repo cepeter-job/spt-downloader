@@ -299,6 +299,64 @@ def test_corporate_checkpoint_replays_current_contract_before_reuse(tmp_path, mo
     assert checkpoint.read_bytes() == original
 
 
+def test_corporate_checkpoint_cannot_restore_retired_provider_pins(tmp_path, monkeypatch):
+    from coretax_build_pins import DECEMBER_7_CORPORATE_BUILDS, load_build_pins
+    from coretax_json_capture import checkpoint_bodies
+
+    case = Scenario(tmp_path, monkeypatch)
+    route = (f'{corpus.ORIGIN}/returnsheets/id-ID/corporate-income-tax-return/'
+             f'{corpus.TAXPAYER_ID}/{corpus.RECORD_ID}/ICT_RCIT/{corpus.AGGREGATE_ID}?view=true')
+    case.page.popup.url = route
+    case.forms[0]['projection'] = corpus.induk_projection(route)
+    result = case.collect()
+    assert result['complete'] is True
+    checkpoint = tmp_path / 'returns' / '0001.json'
+    saved = json.loads(checkpoint.read_text(encoding='utf-8'))
+    audit = saved['detail_source']
+    manifest_ref = audit['capture']['manifest']
+    manifest_path = tmp_path / manifest_ref
+    manifest = json.loads(manifest_path.read_bytes())
+    identity = {key: manifest[key] for key in ('attempt', 'record_id', 'source_url', 'detail_url')}
+    manifest['clock_interval'] = {
+        'attempt': identity['attempt'], 'start_ms': 0, 'end_ms': 1, 'timezone': 'Asia/Jakarta',
+    }
+    manifest['component_lifetime'] = {
+        **identity, 'kind': 'corporate-submitted-spa-v1', 'transition_count': 1,
+        'same_document': True, 'source_owner': True, 'detail_owner': True,
+    }
+    pins = load_build_pins()
+    current_builds = {url: pins[url] for url in native._current_corporate_reference_sources()}
+    providers = manifest['corporate_reference_providers'] = {
+        **identity, 'kind': 'corporate-reference-providers-v1',
+        'builds': current_builds,
+    }
+
+    def write_fixture():
+        manifest_bytes = json.dumps(manifest).encode('utf-8')
+        manifest_path.write_bytes(manifest_bytes)
+        digest = hashlib.sha256(manifest_bytes).hexdigest()
+        audit['capture'] = {**manifest, 'manifest': manifest_ref, 'manifest_sha256': digest}
+        audit['corporate_registry']['manifest_sha256'] = digest
+        checkpoint.write_text(json.dumps(saved), encoding='utf-8')
+        return manifest_bytes
+
+    write_fixture()
+    packets = checkpoint_bodies(tmp_path, audit['capture'], saved, corpus.SCOPE)
+    assert len(packets) == 1
+    assert packets[0]['context']['component_lifetime'] == manifest['component_lifetime']
+    assert packets[0]['context']['corporate_reference_providers']['builds'] == current_builds
+
+    providers['builds'] = DECEMBER_7_CORPORATE_BUILDS
+    manifest_bytes = write_fixture()
+    original = checkpoint.read_bytes()
+
+    with pytest.raises(native.JsonSafetyError, match='Captured corporate reference providers are invalid'):
+        driver.read_detail_checkpoint(checkpoint, result['records'][0], corpus.SCOPE,
+                                      detail_source='json-first')
+    assert checkpoint.read_bytes() == original
+    assert manifest_path.read_bytes() == manifest_bytes
+
+
 @pytest.mark.parametrize('mode', ['dom', 'json-first'])
 def test_old_dom_checkpoint_remains_readable_and_is_not_relabelled_json(tmp_path, monkeypatch, mode):
     target = collector()

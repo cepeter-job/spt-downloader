@@ -15,6 +15,12 @@ def test_new_missing_or_invalid_desktop_preference_defaults_to_json_hybrid(tmp_p
     assert DEFAULTS['detail_source']=='json-first'
 
 
+@pytest.mark.parametrize('raw', [{}, {'theme': None}, {'theme': []}, {'theme': '../dark_blue.xml'}])
+def test_legacy_or_invalid_desktop_theme_defaults_to_light(tmp_path, raw):
+    (tmp_path / 'preferences.json').write_text(json.dumps(raw), encoding='utf-8')
+    assert load_preferences(tmp_path)['theme'] == 'light'
+
+
 @pytest.mark.parametrize('mode',['dom','json-first'])
 def test_saved_mode_survives_load_save_and_reload(tmp_path,mode):
     (tmp_path/'preferences.json').write_text(json.dumps({'detail_source':mode}),encoding='utf-8')

@@ -6,10 +6,8 @@ code authoritative on load. A stored non-null code missing from the active
 catalog, or a null-code caption that now matches a catalog caption or a raw
 catalog key, refuses the load with the fixed ``code`` error instead of
 falling back to captions.
-Schema version 1 files (display captions only) still load and migrate to
-version 2 on the next save. The position dialog stores the resolved
-return-type code; drafts tolerate either the caption or the code in memory
-and every stored pair keeps the code authoritative.
+The position dialog stores the resolved return-type code; drafts tolerate
+either the caption or the code in memory.
 """
 
 from collections import Counter
@@ -52,7 +50,6 @@ _LOCAL_MARKER_ERROR = object()
 _LOCAL_STAT_GENERATION = re.compile(r'stat:[0-9]+:[0-9]+')
 _LOCAL_SHA_GENERATION = re.compile(r'sha256:[0-9a-f]{64}')
 _SCHEMA_VERSION = 2
-_V1_SCHEMA_VERSION = 1
 
 DOCUMENT_VERSIONS = ('Normal', 'Perubahan', 'Perubahan Selanjutnya')
 WORKING_PAPERS = (
@@ -1153,16 +1150,8 @@ def _record_catalog_mismatch(record, entries):
         diagnostics.record('audit_program.draft_catalog_mismatch', level='WARNING')
 
 
-def _load_record(path, catalog):
-    version, record = _read_record(path)
-    entries = load_bundled_catalog() if catalog is None else catalog
-    if version == _SCHEMA_VERSION:
-        _record_catalog_mismatch(record, entries)
-        record = _v2_to_record(record, entries)
-    return record, entries
-
-
-def _read_record(path):
+def load_template(path: Path, *, catalog=None) -> AuditDraft:
+    """Read a schema version 2 template, allowing partial editor values."""
     try:
         with path.open('rb') as stream:
             payload = stream.read(_MAX_DRAFT_BYTES + 1)
@@ -1173,28 +1162,14 @@ def _read_record(path):
             object_pairs_hook=lambda pairs: strict_object_pairs(pairs, lambda: AuditDraftError('file')),
         )
         version = record.get('schema_version') if isinstance(record, dict) else None
-        if type(version) is not int or version not in (_V1_SCHEMA_VERSION, _SCHEMA_VERSION):
+        if type(version) is not int or version != _SCHEMA_VERSION:
             raise AuditDraftError('file')
         record.pop('schema_version')
     except (ValueError, RecursionError) as exc:
         raise AuditDraftError('file') from exc
-    return version, record
-
-
-def load_draft(path: Path, *, catalog=None) -> AuditDraft:
-    """Read a versioned draft without accepting substitute types or unknown fields.
-
-    Schema version 2 resolves catalog-bound values by their stable code;
-    schema version 1 files still load by caption and migrate on the next save.
-    """
-    record, entries = _load_record(path, catalog)
-    return draft_from_record(record, catalog=entries)
-
-
-def load_template(path: Path, *, catalog=None) -> AuditDraft:
-    """Read a versioned JSON template, allowing partial editor values."""
-    record, entries = _load_record(path, catalog)
-    draft = _record_to_draft(record)
+    entries = load_bundled_catalog() if catalog is None else catalog
+    _record_catalog_mismatch(record, entries)
+    draft = _record_to_draft(_v2_to_record(record, entries))
     validate_template(draft, catalog=entries)
     return draft
 
@@ -1223,13 +1198,6 @@ def _write_record(path: Path, record: dict, *, limit=_MAX_DRAFT_BYTES) -> None:
     finally:
         if temporary is not None:
             temporary.unlink(missing_ok=True)
-
-
-def save_draft(path: Path, draft: AuditDraft, *, catalog=None) -> None:
-    """Replace a user-selected draft after the complete new bytes have been written."""
-    validate_draft(draft, catalog=catalog)
-    entries = load_bundled_catalog() if catalog is None else catalog
-    _write_record(path, _v2_record(draft, entries))
 
 
 def save_template(path: Path, draft: AuditDraft, *, catalog=None) -> None:
@@ -1320,10 +1288,6 @@ def _local_obsolete_markers(path: Path):
     return (primary, fallback)
 
 
-def _local_obsolete_marker(path: Path) -> Path:
-    return _local_obsolete_markers(path)[0]
-
-
 def _log_local_draft_cleanup_failed() -> None:
     diagnostics.record('audit_program.local_draft_cleanup_failed', level='WARNING')
 
@@ -1403,12 +1367,6 @@ def mark_local_draft_posting(path: Path) -> bool:
     if written:
         diagnostics.record('audit_program.local_draft_marked_obsolete', level='WARNING')
     return written
-
-
-def clear_local_draft_markers(path: Path) -> None:
-    for marker in _local_obsolete_markers(path):
-        if marker.exists():
-            _unlink_local_marker(marker)
 
 
 def clear_local_draft_pending_markers(path: Path) -> None:

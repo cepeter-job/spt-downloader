@@ -8,7 +8,7 @@ from PySide6.QtWidgets import (
 
 from .interaction import AUDIT_PROGRAM_CASE_STEP
 from .ui_copy import copy_text, format_text
-from .ui_style import load_workspace_styles
+from .ui_style import load_workspace_styles, resolve_theme
 
 
 DOWNLOADS = (
@@ -250,6 +250,19 @@ class _WorkspaceLayout:
         scope_layout.addWidget(self.scope_editor)
         body.addWidget(panel)
 
+    def set_workspace_theme(self, theme):
+        base, self._theme_overlay = resolve_theme(theme)
+        self.centralWidget().setProperty('workspaceTheme', base)
+        self._apply_workspace_styles()
+
+    def _apply_workspace_styles(self):
+        style = _LAYOUT_STYLE
+        if self._theme_overlay:
+            style += '\n' + self._theme_overlay + '\n'
+        if self._compact_layout:
+            style += _COMPACT_STYLE
+        self.centralWidget().setStyleSheet(style)
+
     def _reflow(self, width, height):
         self.columns.setDirection(QBoxLayout.Direction.LeftToRight if width >= _WIDE_WIDTH
                                   else QBoxLayout.Direction.TopToBottom)
@@ -258,7 +271,7 @@ class _WorkspaceLayout:
             return
         self._compact_layout = compact
         shell = self.centralWidget()
-        shell.setStyleSheet(_LAYOUT_STYLE + (_COMPACT_STYLE if compact else ''))
+        self._apply_workspace_styles()
         outer = shell.layout()
         shell_margins = (12, 6, 12, 6) if compact else (16, 8, 16, 8)
         card_margins = (8, 3, 8, 3) if compact else (12, 8, 12, 8)
@@ -497,6 +510,7 @@ class WorkspaceWindow(_WorkspaceLayout, _WorkspaceTools, QMainWindow):
         self._resume_available = False
         self._case_context = {}
         self._compact_layout = False
+        self._theme_overlay = ''
         self._case_rows = []
         self.results_generation = 0
         self.setWindowTitle(copy_text('app.title'))

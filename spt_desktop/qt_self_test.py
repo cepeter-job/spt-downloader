@@ -1,6 +1,7 @@
 """Offline evidence from the actual Qt workspace used by the launcher."""
 
 import json
+import os
 import platform
 import struct
 import sys
@@ -10,7 +11,7 @@ from tempfile import TemporaryDirectory
 
 import PySide6
 import shiboken6
-from PySide6.QtCore import qVersion
+from PySide6.QtCore import QFile, qVersion
 from PySide6.QtWidgets import QApplication
 
 from . import diagnostics
@@ -18,6 +19,7 @@ from .build_info import has_upstream_update_channel, read_build_info
 from .qt_app import QtWorkspaceApp
 from .qt_interactions import SelectionDialog
 from .runtime import WORKER_FILES, python_version, resource_root
+from .ui_style import apply_theme, resolve_theme
 
 
 def require(condition, description):
@@ -25,10 +27,21 @@ def require(condition, description):
         raise RuntimeError(description)
 
 
+def _check_material_themes(application):
+    apply_theme(application, 'dark')
+    require('#83b9ff' in application.styleSheet(), 'Dark Material theme loaded')
+    require(application.styleSheet().endswith(resolve_theme('dark')[1]), 'Bundled dark QSS applied')
+    require(QFile.exists('sptmaterialdark:/primary/downarrow.svg'), 'Dark Material icons loaded')
+    apply_theme(application)
+    require('#0b66b4' in application.styleSheet(), 'Light Material theme loaded')
+    require(QFile.exists('sptmateriallight:/primary/downarrow.svg'), 'Light Material icons loaded')
+
+
 def _check_layout(application, window):
     window.resize(960, 640)
     window.show()
     application.processEvents()
+    require('QPushButton' in application.styleSheet(), 'Material theme stylesheet applied')
     wide_style = window.centralWidget().styleSheet()
     require(wide_style.strip(), 'Wide workspace stylesheet loaded')
     cards = window.columns.itemAt(0).widget()
@@ -48,6 +61,7 @@ def _check_layout(application, window):
     return {
         'layout_b_wide': wide,
         'layout_b_compact': window.folder_panel.y() > cards.y(),
+        'material_theme': True,
         'stop_visible': (window.stop_button.isVisible() and window.stop_button.isEnabled()
                          and window.rect().contains(window.stop_button.rect().translated(position))),
     }
@@ -109,15 +123,26 @@ def _check_audit_editor(window):
 def self_test(report):
     application = QApplication.instance() or QApplication([])
     with TemporaryDirectory(prefix='spt-qt-selftest-') as workspace:
-        window = QtWorkspaceApp(Path(workspace), automatic_updates=False)
+        # A malformed same-name theme file in the launch directory must not
+        # replace the bundled theme.
+        for theme in ('light_blue.xml', 'dark_blue.xml'):
+            (Path(workspace) / theme).write_text(
+                '<resources><color name="primaryColor">broken', encoding='utf-8')
+        previous_directory = os.getcwd()
+        os.chdir(workspace)
         try:
-            checks = _check_layout(application, window)
-            for name, passed in checks.items():
-                require(passed, name)
-            _check_selection(window)
-            _check_audit_editor(window)
+            _check_material_themes(application)
+            window = QtWorkspaceApp(Path(workspace), automatic_updates=False)
+            try:
+                checks = _check_layout(application, window)
+                for name, passed in checks.items():
+                    require(passed, name)
+                _check_selection(window)
+                _check_audit_editor(window)
+            finally:
+                window.close()
         finally:
-            window.close()
+            os.chdir(previous_directory)
         diagnostic_report = diagnostics.self_test(Path(workspace) / 'diagnostic-test')
     frozen = bool(getattr(sys, 'frozen', False))
     root = resource_root()

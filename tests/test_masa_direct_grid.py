@@ -2792,8 +2792,8 @@ def test_masa_reviewed_grid_query_validation():
 
 @pytest.mark.parametrize('argv,expected_err', [
     (['--detail-source', 'dom', '--masa-api-first'], '--masa-api-first requires fresh'),
-    (['--detail-source', 'json-only', '--spt-badan-only', '--masa-api-first'], '--masa-api-first requires fresh'),
-    (['--detail-source', 'json-first', '--spt-badan-only', '--masa-api-first'], '--masa-api-first requires fresh'),
+    (['--detail-source', 'json-only', '--spt-only', 'badan', '--masa-api-first'], '--masa-api-first requires fresh'),
+    (['--detail-source', 'json-first', '--spt-only', 'badan', '--masa-api-first'], '--masa-api-first requires fresh'),
     (['--detail-source', 'json-first', '--inventory-only', '--masa-api-first', 'ppn'], '--masa-api-first requires fresh'),
     (['--detail-source', 'json-first', '--reuse-browser', 'http://127.0.0.1:9235', '--masa-api-first'], '--masa-api-first requires fresh'),
     (['--detail-source', 'json-first', '--reset-build-pins', '--masa-api-first'], '--masa-api-first requires fresh'),
@@ -2826,7 +2826,7 @@ def test_cli_masa_api_first_and_no_flag_conflict(capsys):
     ({'no_masa_api_first': True}, None),
     ({'masa_api_first': 'ppn'}, 'ppn'),
     ({'detail_source': 'dom'}, None),
-    ({'spt_badan_only': True}, None),
+    ({'spt_only': 'badan'}, None),
     ({'mpn_only': True}, None),
     ({'inventory_only': True}, None),
     ({'from_json': Path('run.json')}, None),
@@ -2837,7 +2837,7 @@ def test_cli_masa_api_first_and_no_flag_conflict(capsys):
 def test_cli_masa_api_first_default_resolution(overrides, expected):
     args = SimpleNamespace(
         masa_api_first=None, no_masa_api_first=False, detail_source='json-first',
-        spt_badan_only=False, mpn_only=False, inventory_only=False,
+        spt_only=None, mpn_only=False, inventory_only=False,
         from_json=None, resume=None, reuse_browser=None, reset_build_pins=False,
     )
     for key, value in overrides.items():

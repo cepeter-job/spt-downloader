@@ -101,3 +101,57 @@ def test_lock_updater_cli_has_no_executable_override(locks):
     with pytest.raises(SystemExit) as error:
         updater.main(['--check', '--uv', 'synthetic-tool'])
     assert error.value.code == 2
+
+
+def _lock_pin_hashes(lock_text):
+    """Map each logical requirement (name -> (version, [sha256 hashes])).
+
+    Physical continuation lines belong to their pin, so every hash stays tied
+    to its own name/version.
+    """
+    pins = {}
+    lines = lock_text.splitlines()
+    index = 0
+    while index < len(lines):
+        line = lines[index].strip()
+        index += 1
+        if not line or line.startswith('#'):
+            continue
+        name, _, rest = line.removesuffix('\\').strip().partition('==')
+        hashes = []
+        while index < len(lines):
+            stripped = lines[index].strip()
+            if not stripped.startswith('--hash='):
+                break
+            spec, _, digest = stripped.removeprefix('--hash=').partition(':')
+            assert spec == 'sha256' and len(digest) == 64, stripped
+            hashes.append(digest)
+            index += 1
+        pins[name] = (rest, hashes)
+    return pins
+
+
+def test_desktop_qt_lock_pins_the_gui_only_theme_stack():
+    root = Path(__file__).resolve().parents[1]
+    pins = _lock_pin_hashes(
+        (root / 'locks' / 'desktop-qt-windows.txt').read_text(encoding='utf-8'))
+    expected = {'pyside6-essentials': '6.12.1', 'shiboken6': '6.12.1',
+                'qt-material': '2.17', 'jinja2': '3.1.6', 'markupsafe': '3.0.4'}
+    for name, version in expected.items():
+        assert name in pins, name
+        assert pins[name][0] == version
+        assert len(pins[name][1]) == 1 and len(pins[name][1][0]) == 64, name
+        int(pins[name][1][0], 16)
+    runtime = (root / 'locks' / 'runtime.txt').read_text(encoding='utf-8')
+    assert not any(name in runtime for name in ('qt-material', 'jinja2', 'markupsafe'))
+
+
+def test_lock_pin_hashes_keep_wrong_version_and_missing_hash_tied_to_their_pin():
+    digest = 'a' * 64
+    pins = _lock_pin_hashes(
+        'qt-material==9.9.9 \\\n    --hash=sha256:' + digest + '\n'
+        'jinja2==3.1.6 \\\n'
+        'markupsafe==3.0.4 \\\n    --hash=sha256:' + digest + '\n')
+    assert pins['qt-material'] == ('9.9.9', [digest])
+    assert pins['jinja2'] == ('3.1.6', [])
+    assert pins['markupsafe'][1] == [digest]

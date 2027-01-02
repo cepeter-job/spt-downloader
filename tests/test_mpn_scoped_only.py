@@ -406,7 +406,7 @@ def test_scoped_only_browser_and_held_publication(browser,tmp_path,monkeypatch,c
     ['--mpn-only','--mpn-direct-api','--mpn-period-probe'],
     ['--mpn-only','--mpn-direct-api','--mpn-coverage-probe'],
     ['--mpn-direct-api','--mpn-all-years'],
-    ['--mpn-direct-api','--spt-badan-only'],
+    ['--mpn-direct-api', '--spt-only', 'badan'],
     ['--mpn-direct-api','--inventory-only'],
     ['--mpn-direct-api','--from-json','unused']])
 def test_cli_rejects_incompatible_scoped_only(monkeypatch,flags):

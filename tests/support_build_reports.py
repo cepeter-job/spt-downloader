@@ -11,6 +11,7 @@ def qt_report():
         'frontend': 'qt-widgets', 'platform': 'windows', 'qt': '6.12.1',
         'pyside6': '6.12.1', 'shiboken6': '6.12.1',
         'build_info': {'schema': 1, 'commit': 'a' * 40, 'run_id': '123', 'run_attempt': 2},
-        'checks': {'layout_b_wide': True, 'layout_b_compact': True, 'stop_visible': True},
+        'checks': {'layout_b_wide': True, 'layout_b_compact': True, 'stop_visible': True,
+                   'material_theme': True},
         'selection_sorting': True, 'credentials_accessed': False, 'live_scrape': False,
     }

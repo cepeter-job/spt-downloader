@@ -1,0 +1,4 @@
+/* base: dark */
+QTableView::item:selected:focus, QTreeView::item:selected:focus, QListView::item:selected:focus {
+    color: #0b1120; selection-color: #0b1120;
+}

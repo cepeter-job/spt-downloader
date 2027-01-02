@@ -245,15 +245,33 @@ work areas or after resizing; the progress and Stop dock stays visible.
 **Upload KKP EWS** has a separate preparation panel that explains the send and
 confirmation steps.
 Source and frozen GUI self-tests check wide and narrow placement and stylesheet
-loading, the visible Stop control during a synthetic job, and opening Audit
-Program with its bundled catalog and selected case-year without starting a worker.
+loading, the applied qt-material theme, the visible Stop control during a
+synthetic job, and opening Audit Program with its bundled catalog and selected
+case-year without starting a worker. The frozen report's `checks` gate includes
+`material_theme`, which requires both bundled palettes and their icons.
 
-Edit the Qt workspace appearance in [`workspace.qss`](../../resources/ui/workspace.qss)
-and its [`workspace-compact.qss`](../../resources/ui/workspace-compact.qss) overrides.
-Restart a source run to pick up edits. Windows packaging embeds both stylesheets
-as Python constants, so the EXE needs a rebuild to pick up edits. The Qt view
-still owns widget placement, reflow thresholds, and font adjustments relative
-to the system font.
+**Pengaturan → Tema** lists **Terang**, **Gelap**, and any
+[developer-bundled themes](../pengembangan.md#add-a-desktop-theme).
+**Simpan** applies the theme to the workspace and dialogs and saves it for
+the next launch.
+Missing or unrecognized choices use **Terang**. The light palette uses
+qt-material `light_blue.xml` with brand blue `#0b66b4`; the dark palette uses
+`dark_blue.xml`. Both load from absolute package paths, so same-named files
+in the launch directory are ignored. Each palette has a distinct Qt icon
+prefix under a private per-process temporary directory removed at exit.
+The theme keeps the system font family and strips qt-material's
+universal pixel font size, fixed control heights and text transforms: the Qt view
+owns widget placement, reflow thresholds, control metrics, and font adjustments
+relative to the system font, and `resources/ui/id-ID.xml` owns rendered copy.
+Edit the remaining Qt workspace appearance in
+[`workspace.qss`](../../resources/ui/workspace.qss) — the scoped domain rules:
+card frames, role/status colors, focus rings, the geometry-only control metrics,
+and its [`workspace-compact.qss`](../../resources/ui/workspace-compact.qss)
+overrides. Restart a source run to pick up edits. Windows packaging embeds
+workspace styles and discovered theme files as Python constants and collects
+the `qt_material` package data. The EXE needs a rebuild to pick up edits and
+does not discover new themes at runtime. Only dependency changes require edits
+to `locks/desktop-qt-windows.txt` (GUI stack only; the worker never installs it).
 
 The fork's Qt workspace uses the ZIP's Layout B as its visual reference. Once
 the operator selects a case-year entry, **Detail Kasus** shows the selected

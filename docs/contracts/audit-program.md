@@ -516,14 +516,13 @@ add/edit/delete actions and a validated row dialog for document and remark;
 the document field is an editable choice list populated from the active
 `AUDIT_DATA_REQUEST` catalog (`borrow_documents`, 32 captured entries). A
 selected caption resolves to its canonical code, the table shows the readable
-caption, and legacy free text outside the catalog passes through unchanged.
+caption, and free text outside the catalog passes through unchanged.
 Local drafts and templates store the rows as objects with `document` and
-`remark` keys, while legacy text values load as one row. Saved drafts and
-templates use schema version 2: every catalog-bound value is stored as a
+`remark` keys. Both use schema version 2: every catalog-bound value is stored as a
 `{code, caption}` pair with the stable code authoritative plus a catalog
-digest, so renamed or reordered catalog entries keep loading by code; schema
-version 1 files (display captions only) still load and migrate to version 2 on
-the next save. Loading a version 2 file refuses with the fixed `code` error
+digest, so renamed or reordered catalog entries keep loading by code. Schema
+version 1 templates (display captions only) are refused with the fixed `file`
+error. Loading a version 2 file refuses with the fixed `code` error
 when a stored non-null code (purpose, method, technique, or any other coded
 field) is absent from the active catalog, and when a stored null-code value
 matches a catalog caption or a raw catalog key (an API code string), instead
@@ -536,8 +535,7 @@ snapshot and payload overlay both carry the Detail Tujuan rows. Because a
 technique selection is stored as semicolon-joined caption text, catalog
 admission skips any technique entry whose caption carries the `;` separator
 (and a persisted catalog with such a caption refuses), so a caption string
-can always be resolved back to exactly one code list. Version 1 files carry no
-digest and keep their caption resolution unchanged.
+can always be resolved back to exactly one code list.
 The Lampiran tab is the entry point for the separately authorized upload
 workflow. After a verified live load, **Unggah Lampiran** opens one dialog with
 `Nomor/Nama Dokumen` on top and the captured live fields from `Tindakan *`
