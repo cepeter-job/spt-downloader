@@ -12,16 +12,11 @@ from decimal import Decimal, InvalidOperation
 from urllib.parse import urlparse
 
 from spt_desktop.json_policy import (
-    SECRET_KEYS, SECRET_TEXT, contains_secret, secret_key, strict_object_pairs,
+    PlainTextNotJson, SECRET_TEXT, contains_secret, secret_key, strict_object_pairs,
 )
 from coretax_build_pins import load_build_pins, resolve_role_url
 from coretax_detail_source import validate_detail_source as validate_detail_source
 from coretax_portal_request import CORETAX_ORIGIN as ORIGIN, trusted_origin as _portal_trusted_origin
-
-_CIT_SECRET_KEYS = SECRET_KEYS
-_CIT_SECRET_TEXT = SECRET_TEXT
-_contains_secret = contains_secret
-_shared_secret_key = secret_key
 
 PPH21_REFERENCE_URL = (ORIGIN + '/referencedata/api/currentreferencedata/id-ID/'
                        'EBUPOT_TAX_CERTIFICATE,COUNTRY_CODE,EBUPOT_STATUS')
@@ -793,12 +788,22 @@ def _corporate_json(raw):
         raise JsonSafetyError('Corporate source JSON cannot be safely decoded') from None
 
 
+def _corporate_embedded_json(raw):
+    try:
+        return json.loads(raw, object_pairs_hook=_object_pairs, parse_constant=_reject_constant,
+                          parse_int=_CorporateNumber, parse_float=_CorporateNumber)
+    except json.JSONDecodeError:
+        raise PlainTextNotJson from None
+    except (ValueError, UnicodeError, RecursionError):
+        raise JsonSafetyError('Corporate source JSON cannot be safely decoded') from None
+
+
 def _corporate_secret_key(value):
-    return _shared_secret_key(value)
+    return secret_key(value)
 
 
 def _corporate_privacy(value, depth=0):
-    if _contains_secret(value, _corporate_json):
+    if contains_secret(value, _corporate_embedded_json):
         raise JsonSafetyError('Corporate source contains prohibited secret metadata')
 
 
@@ -807,7 +812,7 @@ def _corporate_url(value):
     if not _trusted_origin(value):
         return False
     parsed = urlparse(value)
-    if parsed.fragment or _CIT_SECRET_TEXT.search(unquote(value)):
+    if parsed.fragment or SECRET_TEXT.search(unquote(value)):
         return False
     for key, item in parse_qsl(parsed.query, keep_blank_values=True):
         if _corporate_secret_key(unquote(key)):

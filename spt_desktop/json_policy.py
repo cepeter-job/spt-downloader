@@ -9,12 +9,15 @@ SECRET_KEYS = frozenset({
     'secret', 'sessionid',
 })
 SECRET_TEXT = re.compile(r'\bBearer\s+\S+|\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+', re.I)
-SECRET_KEY_TEXT = re.compile(
-    r'(?<![A-Za-z0-9])(?:' + '|'.join(
-        '[_-]*'.join(re.escape(char) for char in key)
-        for key in sorted(SECRET_KEYS)
-    ) + r')(?![A-Za-z0-9])\s*[\'"]?\s*[:=]', re.I)
-_JSON_KEY_TOKEN = re.compile(r'"((?:\\.|[^"\\])*)"\s*:')
+_UNICODE_ESCAPE = re.compile(r'\\u([0-9A-Fa-f]{4})')
+_HEX_ESCAPE = re.compile(r'\\x([0-9A-Fa-f]{2})')
+_ESCAPED_CHAR = re.compile(r"\\([\"'\\/])")
+_SEGMENT = re.compile(r'[A-Za-z0-9]+|[:=]')
+_MAX_SECRET_KEY_LENGTH = max(len(key) for key in SECRET_KEYS)
+
+
+class PlainTextNotJson(ValueError):
+    """Delimiter-prefixed text is not syntactically valid embedded JSON."""
 
 
 # Preserve MPN's narrower key contract. This is not a redaction pass:
@@ -36,26 +39,75 @@ def secret_key(value):
     return re.sub(r'[^a-z0-9]', '', value.casefold()) in SECRET_KEYS
 
 
+def _unescape_text(value):
+    value = _UNICODE_ESCAPE.sub(lambda match: chr(int(match.group(1), 16)), value)
+    value = _HEX_ESCAPE.sub(lambda match: chr(int(match.group(1), 16)), value)
+    return _ESCAPED_CHAR.sub(r'\1', value)
+
+
+def _tokens_have_secret(tokens):
+    for start in range(len(tokens)):
+        joined = ''
+        for token in tokens[start:]:
+            joined += token
+            if joined in SECRET_KEYS:
+                return True
+            if len(joined) >= _MAX_SECRET_KEY_LENGTH:
+                break
+    return False
+
+
+def _metadata_tokens_have_secret(text):
+    recent = []
+    for match in _SEGMENT.finditer(text):
+        token = match.group().casefold()
+        if token in (':', '='):
+            if _tokens_have_secret(recent):
+                return True
+            recent = []
+            continue
+        recent.append(token)
+        if len(recent) > _MAX_SECRET_KEY_LENGTH:
+            recent.pop(0)
+    return False
+
+
 def _text_has_secret_metadata(text):
-    if SECRET_TEXT.search(text) or SECRET_KEY_TEXT.search(text):
-        return True
     candidate = text
     for _ in range(4):
-        for match in _JSON_KEY_TOKEN.finditer(candidate):
-            key = match.group(1)
-            try:
-                decoded = json.loads('"' + key + '"')
-            except (ValueError, RecursionError):
-                decoded = key
-            if isinstance(decoded, str) and secret_key(decoded):
-                return True
-        normalized = candidate.replace('\\\\', '\\').replace('\\"', '"')
+        if SECRET_TEXT.search(candidate) or _metadata_tokens_have_secret(candidate):
+            return True
+        normalized = _unescape_text(candidate)
         if normalized == candidate:
             break
         candidate = normalized
-        if SECRET_TEXT.search(candidate) or SECRET_KEY_TEXT.search(candidate):
+    return False
+
+
+def _plain_text_is_unsafe(text):
+    if _text_has_secret_metadata(text):
+        return True
+    has_separator = ':' in text or '=' in text
+    return has_separator and ('"' in text or "'" in text or text.startswith(('{', '[')))
+
+
+def _mapping_has_secret(item):
+    for key in item:
+        if not isinstance(key, str) or secret_key(key):
             return True
     return False
+
+
+def _inspect_string(item, decode):
+    if SECRET_TEXT.search(item):
+        return True, None
+    text = item.lstrip()
+    if not text.startswith(('{', '[', '"')):
+        return False, None
+    try:
+        return False, decode(text)
+    except PlainTextNotJson:
+        return _plain_text_is_unsafe(text), None
 
 
 def contains_secret(value, decode):
@@ -64,25 +116,20 @@ def contains_secret(value, decode):
     while stack:
         item = stack.pop()
         if isinstance(item, dict):
-            for key, child in item.items():
-                if not isinstance(key, str) or secret_key(key):
-                    return True
-                stack.append(child)
-        elif isinstance(item, list):
-            stack.extend(item)
-        elif isinstance(item, str):
-            if SECRET_TEXT.search(item):
+            if _mapping_has_secret(item):
                 return True
-            text = item.lstrip()
-            if text.startswith(('{', '[', '"')):
-                try:
-                    decoded = decode(text)
-                except (ValueError, RuntimeError):
-                    if _text_has_secret_metadata(text):
-                        return True
-                else:
-                    if decoded != item:
-                        stack.append(decoded)
+            stack.extend(item.values())
+            continue
+        if isinstance(item, list):
+            stack.extend(item)
+            continue
+        if not isinstance(item, str):
+            continue
+        secret, decoded = _inspect_string(item, decode)
+        if secret:
+            return True
+        if decoded is not None and decoded != item:
+            stack.append(decoded)
     return False
 
 

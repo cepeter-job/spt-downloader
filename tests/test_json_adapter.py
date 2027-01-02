@@ -516,7 +516,7 @@ def test_ambiguous_nonfinite_or_secret_source_is_rejected_without_echoing_source
 
 
 @pytest.mark.parametrize('text', [
-    '[Catatan]', '{bukan json', '"kutipan', '{ "bukan_json": }',
+    '[Catatan]', '{bukan json', '"kutipan', '[Catatan tanpa JSON]',
 ])
 def test_plain_text_with_json_delimiters_does_not_fail_corporate_privacy(text):
     form = current_form()
@@ -527,6 +527,9 @@ def test_plain_text_with_json_delimiters_does_not_fail_corporate_privacy(text):
 @pytest.mark.parametrize('text', [
     '{not json "password": "SYNTHETIC_DO_NOT_ECHO"}',
     '{"token": "SYNTHETIC_DO_NOT_ECHO", broken}',
+    "{not json 'password': 'SYNTHETIC_DO_NOT_ECHO'}",
+    '{not json "pass.word": "SYNTHETIC_DO_NOT_ECHO"}',
+    '{not json "access token": "SYNTHETIC_DO_NOT_ECHO"}',
     '{not json \\"password\\": \\"SYNTHETIC_DO_NOT_ECHO\\"}',
     '{"\\u0070assword": "SYNTHETIC_DO_NOT_ECHO", broken}',
 ])
@@ -536,6 +539,37 @@ def test_secret_property_in_malformed_embedded_text_is_rejected_without_echo(tex
     with pytest.raises(native.JsonSafetyError) as error:
         adapt([primary(form)])
     assert 'SYNTHETIC_DO_NOT_ECHO' not in str(error.value)
+
+
+@pytest.mark.parametrize('text', [
+    '{ "bukan_json": }', '{"bukan_json": 1', '[Catatan: 12]', '"Catatan: 12',
+])
+def test_ambiguous_structured_plain_text_is_refused(text):
+    form = current_form()
+    form['MainFormData']['Name'] = text
+    with pytest.raises(native.JsonSafetyError):
+        adapt([primary(form)])
+
+
+@pytest.mark.parametrize('text', [
+    '{"a": "SYNTHETIC_DO_NOT_ECHO", "a": 2}',
+    '{"a": "SYNTHETIC_DO_NOT_ECHO", "b": NaN}',
+    '{"a": "SYNTHETIC_DO_NOT_ECHO", "b": Infinity}',
+])
+def test_embedded_json_strict_policy_failure_is_rejected_by_privacy(text):
+    form = current_form()
+    form['MainFormData']['Name'] = text
+    with pytest.raises(native.JsonSafetyError) as error:
+        adapt([primary(form)])
+    assert 'SYNTHETIC_DO_NOT_ECHO' not in str(error.value)
+
+
+def test_embedded_json_decoder_failure_is_rejected_by_privacy():
+    form = current_form()
+    form['MainFormData']['Name'] = '[' * 3000 + ']' * 3000
+    with pytest.raises(native.JsonSafetyError) as error:
+        adapt([primary(form)])
+    assert 'Corporate source JSON cannot be safely decoded' == str(error.value)
 
 
 def test_selected_record_conflicting_native_and_canonical_identity_fails_closed():

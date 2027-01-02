@@ -340,7 +340,7 @@ def test_secret_bearing_outer_or_embedded_json_is_rejected_whole_not_redacted(tm
 
 
 @pytest.mark.parametrize('text', [
-    '[Catatan]', '{bukan json', '"kutipan', '{ "bukan_json": }',
+    '[Catatan]', '{bukan json', '"kutipan', '[Catatan tanpa JSON]',
 ])
 def test_plain_text_with_json_delimiters_is_captured_without_false_privacy_refusal(tmp_path, text):
     module = capture_module()
@@ -360,6 +360,9 @@ def test_plain_text_with_json_delimiters_is_captured_without_false_privacy_refus
 @pytest.mark.parametrize('text', [
     '{not json "password": "fixture-sensitive-marker"}',
     '{"token": "fixture-sensitive-marker", broken}',
+    "{not json 'password': 'fixture-sensitive-marker'}",
+    '{not json "pass.word": "fixture-sensitive-marker"}',
+    '{not json "access token": "fixture-sensitive-marker"}',
     '{not json \\"password\\": \\"fixture-sensitive-marker\\"}',
     '{"\\u0070assword": "fixture-sensitive-marker", broken}',
 ])
@@ -376,6 +379,58 @@ def test_secret_property_in_malformed_embedded_text_is_still_rejected(tmp_path, 
         assert result['complete'] is False
     files = [p for p in tmp_path.rglob('*') if p.is_file()]
     assert files and all(b'fixture-sensitive-marker' not in p.read_bytes() for p in files)
+
+
+@pytest.mark.parametrize('text', [
+    '{ "bukan_json": }', '{"bukan_json": 1', '[Catatan: 12]', '"Catatan: 12',
+])
+def test_ambiguous_structured_plain_text_is_refused(tmp_path, text):
+    module = capture_module()
+    context = Context()
+    page = Page(context, DETAIL_URL)
+    raw = json.dumps({'Payload': {'CurrentFormData': text}}).encode('utf-8')
+    with new_capture(module, context, page, tmp_path) as capture:
+        exchange(context, page, raw=raw)
+        capture.bind_detail_page(page)
+        result = capture.drain()
+        assert not result['responses'] and result['complete'] is False
+    assert not list(tmp_path.rglob('response-*.json'))
+
+
+@pytest.mark.parametrize('text', [
+    '{"a": "fixture-sensitive-marker", "a": 2}',
+    '{"a": "fixture-sensitive-marker", "b": NaN}',
+    '{"a": "fixture-sensitive-marker", "b": Infinity}',
+])
+def test_embedded_json_strict_policy_failure_rejects_whole_capture(tmp_path, text):
+    module = capture_module()
+    context = Context()
+    page = Page(context, DETAIL_URL)
+    raw = json.dumps({'Payload': {'CurrentFormData': text}}).encode('utf-8')
+    with new_capture(module, context, page, tmp_path) as capture:
+        exchange(context, page, raw=raw)
+        capture.bind_detail_page(page)
+        result = capture.drain()
+        assert not result['responses'] and 'invalid-json' in result['reasons']
+        assert result['complete'] is False
+    files = [p for p in tmp_path.rglob('*') if p.is_file()]
+    assert files and all(b'fixture-sensitive-marker' not in p.read_bytes() for p in files)
+    assert not list(tmp_path.rglob('response-*.json'))
+
+
+def test_embedded_json_decoder_failure_rejects_whole_capture(tmp_path):
+    module = capture_module()
+    context = Context()
+    page = Page(context, DETAIL_URL)
+    text = '[' * 3000 + ']' * 3000
+    raw = json.dumps({'Payload': {'CurrentFormData': text}}).encode('utf-8')
+    with new_capture(module, context, page, tmp_path) as capture:
+        exchange(context, page, raw=raw)
+        capture.bind_detail_page(page)
+        result = capture.drain()
+        assert not result['responses'] and 'invalid-json' in result['reasons']
+        assert result['complete'] is False
+    assert not list(tmp_path.rglob('response-*.json'))
 
 
 def test_deeply_nested_json_is_inspected_without_depth_refusal(tmp_path):
@@ -681,7 +736,8 @@ def test_wait_masa_seed_does_not_accept_in_flight_none_status():
                  'strict_policy', id='duplicate-key'),
     pytest.param('/returnsheet/api/fixture-private-route?fixture=/returnsheet/api/prefillreturnsheet/corporate-income',
                  'POST',
-                 b'{"text":"{fixture-private-body"}', 200, 'other', 'privacy_inspection', id='privacy-inspection'),
+                 b'{"text":"{\\"fixture-private-body\\":0,\\"fixture-private-body\\":1}"}',
+                 200, 'other', 'privacy_inspection', id='privacy-inspection'),
     pytest.param('/returnsheet/api/prefillreturnsheet/nvat', 'POST',
                  b'{"fixture-private-body":[[]]}', 200, 'ppn_primary', 'nesting', id='nesting'),
     pytest.param('/returnsheet/api/fixture-private-route', 'POST',

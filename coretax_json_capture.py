@@ -24,7 +24,7 @@ from urllib.parse import parse_qsl, unquote, urlparse
 from uuid import uuid4
 
 from spt_desktop.json_policy import (
-    SECRET_KEYS, SECRET_TEXT, contains_secret, secret_key,
+    PlainTextNotJson, SECRET_TEXT, contains_secret, secret_key,
 )
 from coretax_json import (BindingLostError, JsonSafetyError, PPH21_REFERENCE_URLS, UNIFIKASI_REFERENCE_URL,
                           CORPORATE_COUNTRY_REFERENCE_URL, CORPORATE_L10A_ACQUISITION_URLS, CORPORATE_TIN_LOOKUP_URL,
@@ -38,11 +38,6 @@ from coretax_json import (BindingLostError, JsonSafetyError, PPH21_REFERENCE_URL
                           _object_pairs, _reject_constant, _trusted_origin)
 from spt_desktop import diagnostics
 from spt_desktop.output_windows import DirectoryGuard, locked_file
-
-_SECRET_KEYS = SECRET_KEYS
-_SECRET_TEXT = SECRET_TEXT
-_contains_secret = contains_secret
-_shared_secret_key = secret_key
 
 MAX_RESPONSES = 1024
 MAX_BODY_BYTES = 32 * 1024 * 1024
@@ -550,11 +545,18 @@ _L8_HISTORY = """(d) => {
 
 
 def _secret_key(value):
-    return _shared_secret_key(value)
+    return secret_key(value)
 
 
 def _json(raw):
     return json.loads(raw, object_pairs_hook=_object_pairs, parse_constant=_reject_constant)
+
+
+def _embedded_json(raw):
+    try:
+        return _json(raw)
+    except json.JSONDecodeError:
+        raise PlainTextNotJson from None
 
 
 def _json_response_error_category(error, *, inspecting_privacy):
@@ -643,14 +645,14 @@ def _scoped_observations(capture):
 
 
 def _has_secret(value, depth=0):
-    return _contains_secret(value, _json)
+    return contains_secret(value, _embedded_json)
 
 
 def _safe_url(value):
     if not _trusted_origin(value):
         return False
     parsed = urlparse(value)
-    if parsed.fragment or _SECRET_TEXT.search(unquote(value)):
+    if parsed.fragment or SECRET_TEXT.search(unquote(value)):
         return False
     try:
         return not any(_secret_key(unquote(key)) or _has_secret(item)
