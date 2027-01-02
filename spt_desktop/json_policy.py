@@ -59,8 +59,8 @@ def _tokens_have_secret(tokens):
 
 def _metadata_tokens_have_secret(text):
     recent = []
-    for match in _SEGMENT.finditer(text):
-        token = match.group().casefold()
+    for match in _SEGMENT.finditer(text.casefold()):
+        token = match.group()
         if token in (':', '='):
             if _tokens_have_secret(recent):
                 return True
@@ -72,23 +72,29 @@ def _metadata_tokens_have_secret(text):
     return False
 
 
-def _text_has_secret_metadata(text):
-    candidate = text
-    for _ in range(4):
-        if SECRET_TEXT.search(candidate) or _metadata_tokens_have_secret(candidate):
-            return True
-        normalized = _unescape_text(candidate)
-        if normalized == candidate:
-            break
-        candidate = normalized
-    return False
+_NORMALIZATION_ROUNDS = 4
+
+
+def _candidate_is_unsafe(candidate):
+    if SECRET_TEXT.search(candidate) or _metadata_tokens_have_secret(candidate):
+        return True
+    has_separator = ':' in candidate or '=' in candidate
+    return has_separator and (
+        '"' in candidate or "'" in candidate
+        or candidate.lstrip().startswith(('{', '['))
+    )
 
 
 def _plain_text_is_unsafe(text):
-    if _text_has_secret_metadata(text):
-        return True
-    has_separator = ':' in text or '=' in text
-    return has_separator and ('"' in text or "'" in text or text.startswith(('{', '[')))
+    candidate = text
+    for _ in range(_NORMALIZATION_ROUNDS):
+        if _candidate_is_unsafe(candidate):
+            return True
+        normalized = _unescape_text(candidate)
+        if normalized == candidate:
+            return False
+        candidate = normalized
+    return True
 
 
 def _mapping_has_secret(item):
