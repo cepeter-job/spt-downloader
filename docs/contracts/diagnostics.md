@@ -49,9 +49,13 @@ Use only fixed `capture_timeout`, `capture_safety_refusal` or `capture_failed` m
 
 `json.response_rejected` records the fixed endpoint role, bounded HTTP status
 and error category when an owned detail JSON response fails decoding or privacy
-inspection. It uses metadata already held for the response. Do not log the URL,
-headers, body, parser text or exception. Keep the `invalid-json` reason and its
-fatal hybrid refusal; the warning grants no fallback or new portal request.
+inspection. It uses metadata already held for the response. Endpoint categories
+ignore query strings; unmatched routes yield `other`. The writer accepts only
+an integer from 100 through 599 as the HTTP status and omits any other value.
+Do not log the URL, headers, body, parser text or exception. Keep the
+`invalid-json` reason and its fatal hybrid refusal; the warning grants no
+fallback or new portal request. A failure in the adapter's body read keeps the
+separate fixed manifest reason `body-read-failed`.
 
 The `l3b_native_gate` enum admits the fixed `eta_exceeded` value for the
 measured-throughput early abort and the fixed probe gates `page_budget`,

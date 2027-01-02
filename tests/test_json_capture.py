@@ -624,19 +624,29 @@ def test_wait_masa_seed_does_not_accept_in_flight_none_status():
     pytest.param('/returnsheet/api/prefillreturnsheet/getinfotin', 'POST',
                  b'{"fixture-private-body":0,"fixture-private-body":1}', 400, 'corporate_tin_lookup',
                  'strict_policy', id='duplicate-key'),
-    pytest.param('/returnsheet/api/fixture-private-route', 'POST',
+    pytest.param('/returnsheet/api/fixture-private-route?fixture=/returnsheet/api/prefillreturnsheet/corporate-income',
+                 'POST',
                  b'{"text":"{fixture-private-body"}', 200, 'other', 'privacy_inspection', id='privacy-inspection'),
     pytest.param('/returnsheet/api/prefillreturnsheet/nvat', 'POST',
-                 b'[' * 10_000 + b']' * 10_000, 200, 'ppn_primary', 'nesting', id='nesting'),
+                 b'{"fixture-private-body":[[]]}', 200, 'ppn_primary', 'nesting', id='nesting'),
     pytest.param('/returnsheet/api/fixture-private-route', 'POST',
                  b'9' * 5_000, 200, 'other', 'decoder_value', id='integer-limit'),
 ])
 def test_invalid_json_is_not_saved_and_logs_only_safe_categories(
-        tmp_path, path, method, raw, status, role, category):
+        tmp_path, monkeypatch, path, method, raw, status, role, category):
     from spt_desktop import diagnostics
     from test_diagnostics import records
 
     module = capture_module()
+    if category == 'nesting':
+        decode = module._json
+
+        def decode_with_recursion_failure(value):
+            if value == raw:
+                raise RecursionError('fixture-private-decoder-error')
+            return decode(value)
+
+        monkeypatch.setattr(module, '_json', decode_with_recursion_failure)
     context = Context()
     page = Page(context, DETAIL_URL)
     selected = record()

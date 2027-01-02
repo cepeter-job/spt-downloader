@@ -902,7 +902,6 @@ class _CaptureBindingMixin:
         if response is None:
             self._reason('response-metadata-unavailable')
             return None
-        declared = entry.get('content_length')
         maximum = self._limits['body_bytes']
         if maximum_bytes is not None:
             maximum = min(maximum, maximum_bytes)
@@ -917,31 +916,8 @@ class _CaptureBindingMixin:
         active_rate = rate_dispatch is not None and entry['sequence'] > rate_dispatch
         if active_rate:
             maximum = min(maximum, INDUK_RATE_CATALOG_MAX_BYTES)
-        if declared is not None and (not re.fullmatch(r'[0-9]+', declared)
-                                     or int(declared) > maximum):
-            self._reason('body-size-limit')
-            return None
-        if declared is not None and int(declared) + self._read_bytes > self._limits['attempt_bytes']:
-            self._reason('attempt-byte-limit')
-            return None
-        # Driver membaca seluruh body sekaligus; batas byte/waktu diperiksa lagi
-        # sesudahnya, sehingga batas ini bukan jaminan RAM atau interupsi seketika.
-        try:
-            raw = response.body()
-        except Exception:
-            self._reason('body-read-failed')
-            return None
-        self._cancel(check_cancel)
-        self._verify_binding()
-        if time.monotonic() >= deadline:
-            self._reason('drain-deadline')
-            return None
-        if not isinstance(raw, bytes) or len(raw) > maximum:
-            self._reason('body-size-limit')
-            return None
-        self._read_bytes += len(raw)
-        if self._read_bytes > self._limits['attempt_bytes']:
-            self._reason('attempt-byte-limit')
+        raw = self._read_response_body(response, entry.get('content_length'), maximum, deadline, check_cancel)
+        if raw is None:
             return None
         inspecting_privacy = False
         try:
@@ -2201,6 +2177,36 @@ def _packet_context(descriptor, *, clock, lifetime, providers, l8_lifetime,
 
 class _CaptureCustodyMixin:
     """Cohesive DetailJsonCapture behavior; no instance state of its own."""
+
+    def _read_response_body(self, response, declared, maximum, deadline, check_cancel):
+        if declared is not None and (not re.fullmatch(r'[0-9]+', declared)
+                                     or int(declared) > maximum):
+            self._reason('body-size-limit')
+            return None
+        if declared is not None and int(declared) + self._read_bytes > self._limits['attempt_bytes']:
+            self._reason('attempt-byte-limit')
+            return None
+        # Driver membaca seluruh body sekaligus; batas byte/waktu diperiksa lagi
+        # sesudahnya, sehingga batas ini bukan jaminan RAM atau interupsi seketika.
+        try:
+            raw = response.body()
+        except Exception:
+            # The adapter may raise outside Playwright's error types. Record only the fixed reason.
+            self._reason('body-read-failed')
+            return None
+        self._cancel(check_cancel)
+        self._verify_binding()
+        if time.monotonic() >= deadline:
+            self._reason('drain-deadline')
+            return None
+        if not isinstance(raw, bytes) or len(raw) > maximum:
+            self._reason('body-size-limit')
+            return None
+        self._read_bytes += len(raw)
+        if self._read_bytes > self._limits['attempt_bytes']:
+            self._reason('attempt-byte-limit')
+            return None
+        return raw
 
     def iter_bodies(self, check_cancel=None):
         self._cancel(check_cancel)
