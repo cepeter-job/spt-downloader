@@ -71,7 +71,10 @@ Receipts live in `docs/evidence/live-capture-receipts/`. They were merged in PR 
 
 The receipts cover one authorized taxpayer per tax type and period 2025. Each receipt was produced by the local runner at the stated capture commit. The hosted workflow validated the committed receipts; it did not run the portal capture.
 
-Receipts for `gap-1`, `gap-3`, `gap-4` and `gap-5` were refreshed at capture commit `fbef0776` by authorized local read-only runs on the same redacted scope (one taxpayer per tax type, period 2025). The refresh repeated the passive observation of the five direct single-request endpoints; no `masa.direct_single_acquisition` event fired, so the direct dispatch path remains unexercised live.
+Receipts for `gap-1`, `gap-3`, `gap-4` and `gap-5` were refreshed at capture commit `fbef0776` by authorized local read-only runs on the same redacted scope (one taxpayer per tax type, period 2025). The refresh repeated the passive observation of the five direct single-request endpoints; no `masa.direct_single_acquisition` event fired, so the direct dispatch path remains unexercised live. The refresh was merged in PR #727 at `7e3d61ef`, and the `live-capture.yml` run on that head validated the refreshed receipts and uploaded their canonical bytes:
+
+- Workflow run `53267936386`, attempt 1, head `7e3d61ef`.
+- Artifact `18453179345`, `live-capture-receipts-53267936386-attempt1`.
 
 | Gap | Outcome |
 | --- | --- |
