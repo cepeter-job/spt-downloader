@@ -23,7 +23,9 @@ from time import sleep as _sleep
 from urllib.parse import parse_qsl, unquote, urlparse
 from uuid import uuid4
 
-from spt_desktop.json_policy import SECRET_KEYS as _SECRET_KEYS, SECRET_TEXT as _SECRET_TEXT
+from spt_desktop.json_policy import (
+    PlainTextNotJson, SECRET_TEXT, contains_secret, secret_key,
+)
 from coretax_json import (BindingLostError, JsonSafetyError, PPH21_REFERENCE_URLS, UNIFIKASI_REFERENCE_URL,
                           CORPORATE_COUNTRY_REFERENCE_URL, CORPORATE_L10A_ACQUISITION_URLS, CORPORATE_TIN_LOOKUP_URL,
                           CORPORATE_L4_REFERENCE_URLS, L10A_CATALOG_MAX_BYTES, L4_CATALOG_MAX_BYTES,
@@ -543,11 +545,18 @@ _L8_HISTORY = """(d) => {
 
 
 def _secret_key(value):
-    return re.sub(r'[^a-z0-9]', '', value.casefold()) in _SECRET_KEYS
+    return secret_key(value)
 
 
 def _json(raw):
     return json.loads(raw, object_pairs_hook=_object_pairs, parse_constant=_reject_constant)
+
+
+def _embedded_json(raw):
+    try:
+        return _json(raw)
+    except json.JSONDecodeError:
+        raise PlainTextNotJson from None
 
 
 def _json_response_error_category(error, *, inspecting_privacy):
@@ -636,31 +645,14 @@ def _scoped_observations(capture):
 
 
 def _has_secret(value, depth=0):
-    if depth > 64:
-        raise ValueError('JSON nesting exceeds capture privacy inspection')
-    if isinstance(value, dict):
-        return any(_secret_key(key) or _has_secret(item, depth + 1) for key, item in value.items())
-    if isinstance(value, list):
-        return any(_has_secret(item, depth + 1) for item in value)
-    if isinstance(value, str):
-        if _SECRET_TEXT.search(value):
-            return True
-        # Embedded and doubly encoded form JSON has the same privacy boundary.
-        text = value.lstrip()
-        if text.startswith(('{', '[', '"')):
-            try:
-                decoded = _json(text)
-            except (ValueError, JsonSafetyError, RecursionError):
-                raise ValueError('Embedded JSON cannot be safely privacy inspected') from None
-            return decoded != value and _has_secret(decoded, depth + 1)
-    return False
+    return contains_secret(value, _embedded_json)
 
 
 def _safe_url(value):
     if not _trusted_origin(value):
         return False
     parsed = urlparse(value)
-    if parsed.fragment or _SECRET_TEXT.search(unquote(value)):
+    if parsed.fragment or SECRET_TEXT.search(unquote(value)):
         return False
     try:
         return not any(_secret_key(unquote(key)) or _has_secret(item)

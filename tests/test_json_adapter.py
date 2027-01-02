@@ -515,6 +515,83 @@ def test_ambiguous_nonfinite_or_secret_source_is_rejected_without_echoing_source
     assert 'SYNTHETIC_DO_NOT_ECHO' not in str(error.value)
 
 
+@pytest.mark.parametrize('text', [
+    '[Catatan]', '{bukan json', '"kutipan', '[Catatan tanpa JSON]',
+])
+def test_plain_text_with_json_delimiters_does_not_fail_corporate_privacy(text):
+    form = current_form()
+    form['MainFormData']['Name'] = text
+    eligible(adapt([primary(form)]))
+
+
+@pytest.mark.parametrize('text', [
+    '{not json "password": "SYNTHETIC_DO_NOT_ECHO"}',
+    '{"token": "SYNTHETIC_DO_NOT_ECHO", broken}',
+    "{not json 'password': 'SYNTHETIC_DO_NOT_ECHO'}",
+    '{not json "pass.word": "SYNTHETIC_DO_NOT_ECHO"}',
+    '{not json "access token": "SYNTHETIC_DO_NOT_ECHO"}',
+    '{not json \\"password\\": \\"SYNTHETIC_DO_NOT_ECHO\\"}',
+    '{"\\u0070assword": "SYNTHETIC_DO_NOT_ECHO", broken}',
+    '{pa\\u017f\\u017fword: "SYNTHETIC_DO_NOT_ECHO"}',
+])
+def test_secret_property_in_malformed_embedded_text_is_rejected_without_echo(text):
+    form = current_form()
+    form['MainFormData']['Name'] = text
+    with pytest.raises(native.JsonSafetyError) as error:
+        adapt([primary(form)])
+    assert 'SYNTHETIC_DO_NOT_ECHO' not in str(error.value)
+
+
+@pytest.mark.parametrize('text', [
+    '{ "bukan_json": }', '{"bukan_json": 1', '[Catatan: 12]', '"Catatan: 12',
+    '{field\\u003a 12', '{field\\x3a 12', '{', '[', '"',
+])
+def test_ambiguous_structured_plain_text_is_refused(text):
+    form = current_form()
+    form['MainFormData']['Name'] = text
+    with pytest.raises(native.JsonSafetyError):
+        adapt([primary(form)])
+
+
+@pytest.mark.parametrize('text', [
+    '{"a": "SYNTHETIC_DO_NOT_ECHO", "a": 2}',
+    '{"a": "SYNTHETIC_DO_NOT_ECHO", "b": NaN}',
+    '{"a": "SYNTHETIC_DO_NOT_ECHO", "b": Infinity}',
+])
+def test_embedded_json_strict_policy_failure_is_rejected_by_privacy(text):
+    form = current_form()
+    form['MainFormData']['Name'] = text
+    with pytest.raises(native.JsonSafetyError) as error:
+        adapt([primary(form)])
+    assert 'SYNTHETIC_DO_NOT_ECHO' not in str(error.value)
+
+
+def test_embedded_json_decoder_failure_is_rejected_by_privacy(monkeypatch):
+    text = '{"decoder": "SYNTHETIC_DO_NOT_ECHO"}'
+    decode = native._corporate_embedded_json
+
+    def fail_embedded(value):
+        if value == text:
+            raise native.JsonSafetyError('Corporate source JSON cannot be safely decoded')
+        return decode(value)
+
+    monkeypatch.setattr(native, '_corporate_embedded_json', fail_embedded)
+    form = current_form()
+    form['MainFormData']['Name'] = text
+    with pytest.raises(native.JsonSafetyError) as error:
+        adapt([primary(form)])
+    assert 'Corporate source JSON cannot be safely decoded' == str(error.value)
+    assert 'SYNTHETIC_DO_NOT_ECHO' not in str(error.value)
+
+
+def test_normalization_budget_exhaustion_rejects_adapter_without_echo():
+    form = current_form()
+    form['MainFormData']['Name'] = '{' + '\\' * 64 + ' SYNTHETIC_DO_NOT_ECHO'
+    with pytest.raises(native.JsonSafetyError) as error:
+        adapt([primary(form)])
+    assert 'SYNTHETIC_DO_NOT_ECHO' not in str(error.value)
+
+
 def test_selected_record_conflicting_native_and_canonical_identity_fails_closed():
     record = selected_record()
     record['source_fields']['AggregateIdentifier'] = FOREIGN_ID

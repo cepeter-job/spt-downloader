@@ -162,14 +162,30 @@ def test_unproved_l1d_semantic_branch_keeps_whole_record_fallback_without_mutati
 
 
 @pytest.mark.parametrize('observed', [False, True])
-@pytest.mark.parametrize('defect', ['lifetime', 'invalid-previous'])
-def test_l1d_source_contradiction_is_fatal_before_semantic_fallback(observed, defect):
+@pytest.mark.parametrize('field', ['CurrentFormData', 'PreviousFormData', 'LastSubmittedFormData'])
+@pytest.mark.parametrize('encoded', ['{', '{not json', '[not json', '"not json'])
+def test_l1d_invalid_encoded_form_field_is_fatal_before_semantic_fallback(observed, field, encoded):
     value = envelope()
-    if defect == 'invalid-previous':
-        value['Payload']['PreviousFormData'] = '{'
+    value['Payload'][field] = encoded
     raw = packet(value)
-    if defect == 'lifetime':
-        raw['context']['component_lifetime']['detail_owner'] = False
+    with pytest.raises(JsonSafetyError):
+        adapt_corporate_detail([raw], selected(), corpus.SCOPE, bindings() if observed else [])
+
+
+@pytest.mark.parametrize('field', ['CurrentFormData', 'PreviousFormData', 'LastSubmittedFormData'])
+@pytest.mark.parametrize('value_text', [None, 'SYNTHETIC LEGACY NON-DELIMITER'])
+def test_l1d_null_or_legacy_non_delimiter_encoded_field_keeps_fallback(field, value_text):
+    value = envelope()
+    value['Payload'][field] = value_text
+    result = adapt_corporate_detail([packet(value)], selected(), corpus.SCOPE, [])
+    assert result['eligible'] is False and result['sections'] == []
+
+
+@pytest.mark.parametrize('observed', [False, True])
+def test_l1d_lifetime_contradiction_is_fatal_before_semantic_fallback(observed):
+    value = envelope()
+    raw = packet(value)
+    raw['context']['component_lifetime']['detail_owner'] = False
     with pytest.raises(JsonSafetyError):
         adapt_corporate_detail([raw], selected(), corpus.SCOPE, bindings() if observed else [])
 

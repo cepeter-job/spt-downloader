@@ -12,7 +12,7 @@ from decimal import Decimal, InvalidOperation
 from urllib.parse import urlparse
 
 from spt_desktop.json_policy import (
-    SECRET_KEYS as _CIT_SECRET_KEYS, SECRET_TEXT as _CIT_SECRET_TEXT, strict_object_pairs,
+    PlainTextNotJson, SECRET_TEXT, contains_secret, secret_key, strict_object_pairs,
 )
 from coretax_build_pins import load_build_pins, resolve_role_url
 from coretax_detail_source import validate_detail_source as validate_detail_source
@@ -788,29 +788,43 @@ def _corporate_json(raw):
         raise JsonSafetyError('Corporate source JSON cannot be safely decoded') from None
 
 
+def _corporate_embedded_json(raw):
+    try:
+        return json.loads(raw, object_pairs_hook=_object_pairs, parse_constant=_reject_constant,
+                          parse_int=_CorporateNumber, parse_float=_CorporateNumber)
+    except json.JSONDecodeError:
+        raise PlainTextNotJson from None
+    except (ValueError, UnicodeError, RecursionError):
+        raise JsonSafetyError('Corporate source JSON cannot be safely decoded') from None
+
+
+_ENCODED_FORM_FIELDS = ('CurrentFormData', 'PreviousFormData', 'LastSubmittedFormData')
+
+
+def _corporate_validate_encoded_forms(envelope):
+    payload = envelope.get('Payload') if isinstance(envelope, dict) else None
+    if not isinstance(payload, dict):
+        return
+    for field in _ENCODED_FORM_FIELDS:
+        value = payload.get(field)
+        if value is None or type(value) is not str:
+            continue
+        text = value.lstrip()
+        if not text.startswith(('{', '[', '"')):
+            continue
+        try:
+            _corporate_json(text)
+        except JsonSafetyError:
+            raise JsonSafetyError('Corporate form encoding is invalid') from None
+
+
 def _corporate_secret_key(value):
-    return re.sub(r'[^a-z0-9]', '', value.casefold()) in _CIT_SECRET_KEYS
+    return secret_key(value)
 
 
 def _corporate_privacy(value, depth=0):
-    if depth > 64:
-        raise JsonSafetyError('Corporate source privacy nesting exceeds its budget')
-    if isinstance(value, dict):
-        for key, item in value.items():
-            if not isinstance(key, str) or _corporate_secret_key(key):
-                raise JsonSafetyError('Corporate source contains prohibited secret metadata')
-            _corporate_privacy(item, depth + 1)
-    elif isinstance(value, list):
-        for item in value:
-            _corporate_privacy(item, depth + 1)
-    elif isinstance(value, str):
-        if _CIT_SECRET_TEXT.search(value):
-            raise JsonSafetyError('Corporate source contains prohibited secret text')
-        text = value.lstrip()
-        if text.startswith(('{', '[', '"')):
-            decoded = _corporate_json(text)
-            if decoded != value:
-                _corporate_privacy(decoded, depth + 1)
+    if contains_secret(value, _corporate_embedded_json):
+        raise JsonSafetyError('Corporate source contains prohibited secret metadata')
 
 
 def _corporate_url(value):
@@ -818,7 +832,7 @@ def _corporate_url(value):
     if not _trusted_origin(value):
         return False
     parsed = urlparse(value)
-    if parsed.fragment or _CIT_SECRET_TEXT.search(unquote(value)):
+    if parsed.fragment or SECRET_TEXT.search(unquote(value)):
         return False
     for key, item in parse_qsl(parsed.query, keep_blank_values=True):
         if _corporate_secret_key(unquote(key)):
@@ -1132,6 +1146,7 @@ def _corporate_packet(item, selected, scope, attempt, sequences, *, allow_pph21_
         raise JsonSafetyError('Captured corporate HTTP authorization is unsafe')
     envelope = _corporate_json(raw)
     _corporate_privacy(envelope)
+    _corporate_validate_encoded_forms(envelope)
     if reference and isinstance(envelope, dict):
         _reference_locale(envelope.get('Payload'))
     if (urlparse(endpoint).path == '/returnsheet/api/prefillreturnsheet/corporate-income'
