@@ -225,10 +225,16 @@ class _MasaBindingUnavailable(ValueError):
     """Known incomplete request/page binding, not a driver evaluation error."""
 
 
+class _MasaRequestAbsent(_MasaBindingUnavailable):
+    """No observation for the endpoint at all; direct acquisition may fire."""
+
+
 def _requests(events, endpoint, record_id, *, grid=False, identity=None):
     # Keep every sequence for repeated requests. The adapter must compare their
     # response snapshots, not silently choose whichever reply arrived last.
     identity = identity or ('ReturnSheetRecordId' if grid else 'RecordId')
+    if not any(event.get('url') == endpoint for event in events):
+        raise _MasaRequestAbsent('No observed Masa request for endpoint')
     matches = {}
     for event in events:
         if event['url'] != endpoint:
@@ -248,7 +254,7 @@ def _requests(events, endpoint, record_id, *, grid=False, identity=None):
         if event['sequence'] not in match['sequences']:
             match['sequences'].append(event['sequence'])
     if not matches:
-        raise _MasaBindingUnavailable('Missing observed Masa request')
+        raise _MasaRequestAbsent('No matching observed Masa request')
     return list(matches.values())
 
 
@@ -278,6 +284,30 @@ def _masa_ignored_sequences(capture, endpoint):
         if callable(getter):
             ignored.update(getter(endpoint))
     return ignored
+
+
+def _acquire_single(capture, endpoint, body, identity, check_cancel):
+    acquire = getattr(capture, 'acquire_masa_single', None)
+    if not callable(acquire):
+        return False
+    deadline = time.monotonic() + _MASA_GRID_BUDGET_SECONDS
+    return acquire(endpoint, body, identity, check_cancel, deadline) is True
+
+
+def _requests_or_acquire(capture, record, scope, endpoint, body, identity, check_cancel, *, grid_identity=None, requests_fn=None):
+    """Passive requests, or one direct acquire only when the endpoint is absent.
+
+    Incomplete/pending observations raise _MasaBindingUnavailable unchanged;
+    only _MasaRequestAbsent may dispatch, so a natural request is never duplicated.
+    """
+    fn = requests_fn or _requests
+    kw = {'identity': grid_identity} if grid_identity else {}
+    try:
+        return fn(_observations(capture, record, scope), endpoint, record['record_id'], **kw)
+    except _MasaRequestAbsent:
+        if not _acquire_single(capture, endpoint, body, identity, check_cancel):
+            raise
+        return fn(_observations(capture, record, scope), endpoint, record['record_id'], **kw)
 
 
 def _gate(name):
@@ -491,16 +521,19 @@ def observe_masa_forms(page, record, scope, capture, *, max_pages=1000, check_ca
                     # C initializes a separate footer request whose callback
                     # overrides both C and Induk totals. A grid is not its source.
                     footer_endpoint = endpoint + '/footer'
-                    requests = _requests(_observations(capture, record, scope),
-                        footer_endpoint, record['record_id'], identity='ReturnSheetRecordId')
+                    requests = _requests_or_acquire(capture, record, scope, footer_endpoint,
+                        {'ReturnSheetRecordId': record['record_id'], 'IsNormalVAT': True},
+                        'ReturnSheetRecordId', check_cancel, grid_identity='ReturnSheetRecordId')
                     if any(item['request_json'].get('IsNormalVAT') is not True for item in requests):
                         return _gate('reference')
                     table_binding['footer_source'] = {'endpoint': footer_endpoint, 'requests': requests}
                 binding['tables'].append(table_binding)
             if name == 'INDUK':
                 endpoint = ORIGIN + '/returnsheet/api/prefillreturnsheet/' + ('nvat' if tax == 'PPN' else 'withholding-tax')
-                binding['primary'] = {'endpoint': endpoint, 'requests': _requests(
-                    _observations(capture, record, scope), endpoint, record['record_id'])}
+                from coretax_json_capture import _masa_primary_body
+                primary_requests = _requests_or_acquire(capture, record, scope, endpoint,
+                    _masa_primary_body(tax, record['record_id']), 'RecordId', check_cancel)
+                binding['primary'] = {'endpoint': endpoint, 'requests': primary_requests}
             forms.append(binding)
         if tax == 'PPh Unifikasi':
             from coretax_json import UNIFIKASI_REFERENCE_URL

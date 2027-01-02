@@ -9,7 +9,8 @@ from coretax_build_pins import resolve_role_url
 from coretax_corporate import _BUILD_HASH, _tabs, _turn_grid, _native_panel, _auto_refresh_build_pins
 from coretax_pph21_json_bindings import BRANCH_SUMMARY_NAME, BRANCH_SUMMARY_ENDPOINT, BRANCH_SUMMARY_HEADERS
 from coretax_masa_observer import (TABLE, _PPN_MAIN_BUILD_HASH, _observations, _pages, _requests,
-                                   _acquire_or_reacquire, _failure_gate, _masa_ignored_sequences,
+                                   _acquire_or_reacquire, _requests_or_acquire, _MasaBindingUnavailable,
+                                   _failure_gate, _masa_ignored_sequences,
                                    _reference_order_build,
                                    _MASA_GRID_BUDGET_SECONDS, _MASA_TAB_CEILING_SECONDS)
 
@@ -220,6 +221,40 @@ _REFERENCE_GET = r'''async url => {
 }'''
 
 
+def _pph21_branch_requests(capture, record, scope, check_cancel):
+    """Return (requests, gate); gate is set when the observer must refuse."""
+    try:
+        requests = _pph21_requests_or_acquire(capture, record, scope, BRANCH_SUMMARY_ENDPOINT,
+            {'ReturnSheetRecordId': record['record_id']},
+            'ReturnSheetRecordId', check_cancel, grid_identity='ReturnSheetRecordId')
+    except _MasaBindingUnavailable:
+        return None, 'grid_structure'
+    if len(requests) != 1 or requests[0]['request_json'] != {'ReturnSheetRecordId': record['record_id']}:
+        return None, 'grid_structure'
+    return requests, None
+
+
+def _pph21_primary_requests(capture, record, scope, check_cancel):
+    """Return (requests, gate); gate covers binding and manual-click refusal."""
+    endpoint = ORIGIN + '/returnsheet/api/prefillreturnsheet/article-2126'
+    from coretax_json_capture import _masa_primary_body
+    try:
+        requests = _pph21_requests_or_acquire(capture, record, scope, endpoint,
+            _masa_primary_body('PPh Pasal 21/26', record['record_id']),
+            'RecordId', check_cancel)
+    except _MasaBindingUnavailable:
+        return None, 'request_binding'
+    if any(item['request_json'].get('onManualClick') is not False for item in requests):
+        return None, 'reference'
+    return requests, None
+
+
+def _pph21_requests_or_acquire(capture, record, scope, endpoint, body, identity, check_cancel, *, grid_identity=None):
+    """PPh21 seam: pass this module's ``_requests`` so existing test patches still apply."""
+    return _requests_or_acquire(capture, record, scope, endpoint, body, identity, check_cancel,
+                                grid_identity=grid_identity, requests_fn=_requests)
+
+
 def _gate(name):
     """Record which strict gate refused native coverage (fixed enum only)."""
     return record_gate('pph21.observer_gate', 'pph21_observer_gate', name)
@@ -348,10 +383,9 @@ def observe_pph21_forms(page, record, scope, capture, *, max_pages=1000, check_c
                 if not isinstance(fields, list):
                     return _field_gate(name, fields)
                 stage = 'branch_request'
-                requests = _requests(_observations(capture, record, scope), BRANCH_SUMMARY_ENDPOINT,
-                                     record['record_id'], identity='ReturnSheetRecordId')
-                if len(requests) != 1 or requests[0]['request_json'] != {'ReturnSheetRecordId': record['record_id']}:
-                    return _gate('grid_structure')
+                requests, gate_name = _pph21_branch_requests(capture, record, scope, check_cancel)
+                if gate_name:
+                    return _gate(gate_name)
                 forms.append({'name': name, 'fields': fields, 'builds': dict(builds), **environment,
                               'tables': [{'name': 'branchid-summary', **metadata,
                                           'endpoint': BRANCH_SUMMARY_ENDPOINT, 'requests': requests,
@@ -380,9 +414,9 @@ def observe_pph21_forms(page, record, scope, capture, *, max_pages=1000, check_c
                         **physical.evaluate(TABLE.replace('GROUP', GROUP_JS)), **physical.evaluate(_INDUK_TABLE)})
                 stage = 'primary_request'
                 endpoint = ORIGIN + '/returnsheet/api/prefillreturnsheet/article-2126'
-                requests = _requests(_observations(capture, record, scope), endpoint, record['record_id'])
-                if any(item['request_json'].get('onManualClick') is not False for item in requests):
-                    return _gate('reference')
+                requests, gate_name = _pph21_primary_requests(capture, record, scope, check_cancel)
+                if gate_name:
+                    return _gate(gate_name)
                 binding['primary'] = {'endpoint': endpoint, 'requests': requests}
             else:
                 stage = 'grid_structure'

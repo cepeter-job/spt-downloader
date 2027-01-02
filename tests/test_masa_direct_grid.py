@@ -2768,6 +2768,188 @@ def _protocol_capture_fake(defect, endpoint, route, obs, reasons, masa_reports,
     return fake
 
 
+def _positive_single_fake(page, route):
+    endpoint = ORIGIN + '/returnsheet/api/prefillreturnsheet/nvat'
+    body = {'RecordId': RECORD, 'OnManualClick': False}
+    raw = _SINGLE_RAW
+    fake = SimpleNamespace(
+        masa_api_first=True, _result=None, _reasons=[], _bound_url=route,
+        record_id=RECORD, _bound=page, _masa_tax='PPN', _seen=0,
+        _verify_binding=lambda: None, _cancel=lambda c=None: None,
+        context=SimpleNamespace(_spt_financial_route_policy='service_workers_blocked'))
+    fake._masa_document = page.evaluate_handle('() => document')
+    fake._l3b_take_packet = lambda url, q, method, deadline, cc, *, after: raw
+    fake._reason = lambda reason: fake._reasons.append(reason)
+    fake.request_observations = lambda: []
+    return fake, endpoint, body
+
+
+def test_masa_single_positive_production_guard_in_real_browser(browser):
+    """Actual acquire_masa_single dispatches once on owned id-ID page; wrong route refuses."""
+    context = browser.new_context(locale='id-ID', timezone_id='Asia/Jakarta',
+                                  service_workers='block')
+    context._spt_financial_route_policy = 'service_workers_blocked'
+    page = context.new_page()
+    route = MASA_FRAME
+    raw = _SINGLE_RAW.decode()
+    seen = []
+
+    def handler(r):
+        if '/prefillreturnsheet/nvat' in r.request.url:
+            seen.append(r.request.url)
+            r.fulfill(status=200, content_type='application/json', body=raw)
+        else:
+            r.fulfill(content_type='text/html', body='<html><body>x</body></html>')
+
+    page.route('**/*', handler)
+    page.goto(route)
+    page.evaluate("""() => sessionStorage.setItem('cats-angular-clientuser:synthetic',
+        JSON.stringify({token_type:'Bearer',access_token:'synthetic-fixture'}))""")
+    fake, endpoint, body = _positive_single_fake(page, route)
+    assert DetailJsonCapture.acquire_masa_single(
+        fake, endpoint, body, 'RecordId', None, time.monotonic() + 30) is True
+    assert len(seen) == 1
+    # Wrong route: guard must refuse with zero further dispatch.
+    fake._bound_url = route + '/other'
+    assert DetailJsonCapture.acquire_masa_single(
+        fake, endpoint, body, 'RecordId', None, time.monotonic() + 30) is False
+    assert len(seen) == 1
+    context.close()
+
+
+def test_masa_requests_or_acquire_dispatches_only_when_absent():
+    """Valid PPN record; mock appends finished observation; pending dispatches never."""
+    from coretax_masa_observer import (_MasaBindingUnavailable,
+                                       _requests_or_acquire)
+    calls = []
+    record = selected('PPN')
+    endpoint = ORIGIN + '/returnsheet/api/prefillreturnsheet/nvat'
+    body = {'RecordId': RECORD, 'OnManualClick': False}
+
+    def capture_with(events):
+        state = {'events': list(events)}
+
+        def acquire(ep, b, identity, check_cancel, deadline):
+            calls.append((ep, b))
+            state['events'].append({
+                'url': ep, 'method': 'POST', 'frame_url': MASA_FRAME, 'sequence': 99,
+                'request_json': dict(b), 'status': 200})
+            return True
+
+        return SimpleNamespace(
+            request_observations=lambda: list(state['events']),
+            acquire_masa_single=acquire,
+            masa_api_first=True)
+
+    result = _requests_or_acquire(capture_with([]), record, SCOPE, endpoint, body, 'RecordId', None)
+    assert result and result[0]['request_json'] == body
+    assert len(calls) == 1
+
+    pending = capture_with([{
+        'url': endpoint, 'method': 'POST', 'frame_url': MASA_FRAME, 'sequence': 1,
+        'request_json': body, 'status': None}])
+    calls.clear()
+    with pytest.raises(_MasaBindingUnavailable):
+        _requests_or_acquire(pending, record, SCOPE, endpoint, body, 'RecordId', None)
+    assert calls == []
+
+
+_SINGLE_RAW = b'{"IsSuccessful":true,"Payload":{"x":1}}'
+
+
+def _single_case(defect):
+    endpoint = (
+        ORIGIN + '/returnsheet/api/loadndvat/synthetic-unknown' if defect == 'unknown-endpoint'
+        else ORIGIN + '/returnsheet/api/prefillreturnsheet/withholding-tax' if defect == 'cross-tax-endpoint'
+        else ORIGIN + '/returnsheet/api/prefillreturnsheet/nvat')
+    body = {'RecordId': FOREIGN if defect == 'identity' else (7 if defect == 'non-str-identity' else RECORD),
+            'OnManualClick': False}
+    if defect == 'extra-key':
+        body = {**body, 'Injected': True}
+    if defect == 'wrong-body':
+        body = {'RecordId': RECORD}
+    if defect == 'numeric-bool':
+        body = {'RecordId': RECORD, 'OnManualClick': 0}
+    return endpoint, body
+
+
+def _single_fake(defect, endpoint, body):
+    counters = {'dispatch': 0, 'guard': 0}
+    fake = SimpleNamespace(
+        masa_api_first=defect != 'disabled',
+        _result={} if defect == 'prior-result' else None,
+        _reasons=['prior'] if defect == 'prior-reason' else [],
+        _bound_url=MASA_FRAME, record_id=RECORD,
+        _bound=SimpleNamespace(wait_for_timeout=lambda ms: None),
+        _masa_tax='PPN', _seen=0, _verify_binding=lambda: None)
+
+    def evaluate(js, spec):
+        if 'documentUrl' not in spec:
+            counters['guard'] += 1
+            if defect == 'late-natural':
+                fake._late = True
+            return defect != 'guard'
+        counters['dispatch'] += 1
+        if defect == 'driver-error':
+            raise PlaywrightError('synthetic driver failure')
+        if defect == 'auth-401':
+            return {'status': 401}
+        if defect == 'http-error':
+            return {'status': 503}
+        assert spec['body'] == body
+        return {'status': 200, 'raw': _SINGLE_RAW.decode() + (' ' if defect == 'bytes' else '')}
+
+    def take(url, q, method, deadline, check_cancel, *, after):
+        return None if defect == 'direct-missing' else _SINGLE_RAW
+
+    def stop(*args):
+        if defect == 'driver-stop' and counters['dispatch']:
+            raise KeyboardInterrupt
+
+    fake.context = SimpleNamespace(
+        _spt_financial_route_policy=None if defect == 'no-sw-policy' else 'service_workers_blocked')
+    fake._masa_document = None if defect == 'no-document' else SimpleNamespace(evaluate=evaluate)
+    fake._cancel = stop
+    fake._l3b_take_packet = take
+    fake._reason = lambda reason: fake._reasons.append(reason)
+    fake.request_observations = lambda: (
+        [{'url': endpoint, 'sequence': 5}] if getattr(fake, '_late', False) else [])
+    return fake, counters
+
+
+@pytest.mark.parametrize('defect', [
+    'ok', 'disabled', 'no-document', 'no-sw-policy', 'identity', 'non-str-identity',
+    'guard', 'http-error', 'auth-401', 'direct-missing', 'bytes', 'driver-error',
+    'driver-stop', 'prior-result', 'prior-reason', 'deadline',
+    'unknown-endpoint', 'cross-tax-endpoint', 'extra-key', 'wrong-body',
+    'numeric-bool', 'late-natural',
+])
+def test_acquire_masa_single_protocol_refusals_and_original_byte_gate(tmp_path, defect):
+    """One reviewed POST; custody needs byte-identical observer packet."""
+    endpoint, body = _single_case(defect)
+    fake, counters = _single_fake(defect, endpoint, body)
+
+    def acquire():
+        return DetailJsonCapture.acquire_masa_single(
+            fake, endpoint, body, 'RecordId', None,
+            time.monotonic() + (-1 if defect == 'deadline' else 30))
+
+    with diagnostics.session(tmp_path / 'diag', 'worker') as log:
+        if defect == 'driver-stop':
+            with pytest.raises(KeyboardInterrupt):
+                acquire()
+        elif defect == 'bytes':
+            with pytest.raises(JsonSafetyError):
+                acquire()
+        else:
+            acquired = acquire()
+            assert acquired is (defect == 'ok'), defect
+            if defect == 'ok':
+                assert counters == {'dispatch': 1, 'guard': 1}
+            if defect == 'auth-401':
+                assert fake._reasons == ['authorization-rejected']
+
+
 @pytest.mark.parametrize('defect', [
     'unknown-endpoint', 'cross-tax-endpoint', 'disabled', 'no-document', 'no-sw-policy',
     'no-owner', 'deadline', 'guard', 'ambiguous', 'identity', 'non-str-identity', 'method',

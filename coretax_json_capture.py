@@ -717,6 +717,16 @@ _MASA_ALLOWED_QUERY_KEYS = _MASA_REQUIRED_QUERY_KEYS | frozenset({'SortField', '
 # The reviewed PPN flow admits only literal true; Unifikasi/PPh21 never send it.
 _MASA_PPN_LOADNDVAT_EXTRA_KEYS = frozenset({'IsNormalVAT'})
 _MASA_PROBE_PAGE_SIZE = 100
+# Reviewed single-request passive endpoints (issue #662). Direct acquisition
+# fires only when the natural request was never observed; the dispatched
+# body is fixed below and the reply must match observer custody byte-for-byte.
+_MASA_PRIMARY_ROLES = {
+    'PPN': (ORIGIN + '/returnsheet/api/prefillreturnsheet/nvat', 'RecordId'),
+    'PPh Unifikasi': (ORIGIN + '/returnsheet/api/prefillreturnsheet/withholding-tax', 'RecordId'),
+    'PPh Pasal 21/26': (ORIGIN + '/returnsheet/api/prefillreturnsheet/article-2126', 'RecordId'),
+}
+_MASA_PPN_FOOTER_ENDPOINT = ORIGIN + '/returnsheet/api/loadndvat/lc-grid/footer'
+_MASA_BRANCH_SUMMARY_ENDPOINT = ORIGIN + '/returnsheet/api/loadarticle2126/branchid-summary-grid'
 
 
 def _masa_api_families(value):
@@ -4121,6 +4131,137 @@ class _MasaSeedMixin:
             result['masa_direct'] = masa_direct
 
 
+def _masa_primary_body(tax, record_id):
+    if tax == 'PPN':
+        return {'RecordId': record_id, 'OnManualClick': False}
+    if tax == 'PPh Unifikasi':
+        return {'RecordId': record_id}
+    if tax == 'PPh Pasal 21/26':
+        return {'RecordId': record_id, 'onManualClick': False}
+    return None
+
+
+def _masa_single_role(tax, endpoint, body, identity, record_id):
+    """Exact reviewed single-request binding, or None (refuse before dispatch)."""
+    if not isinstance(body, dict) or type(body.get(identity)) is not str:
+        return None
+    if body.get(identity) != record_id:
+        return None
+    primary = _MASA_PRIMARY_ROLES.get(tax)
+    if primary is not None and endpoint == primary[0] and identity == primary[1]:
+        expected = _masa_primary_body(tax, record_id)
+        if body == expected and all(
+                type(body[key]) is bool for key in expected if isinstance(expected[key], bool)):
+            return 'primary'
+        return None
+    if (tax == 'PPN' and endpoint == _MASA_PPN_FOOTER_ENDPOINT
+            and identity == 'ReturnSheetRecordId'
+            and body.get('IsNormalVAT') is True
+            and body == {'ReturnSheetRecordId': record_id, 'IsNormalVAT': True}):
+        return 'footer'
+    if (tax == 'PPh Pasal 21/26' and endpoint == _MASA_BRANCH_SUMMARY_ENDPOINT
+            and identity == 'ReturnSheetRecordId'
+            and body == {'ReturnSheetRecordId': record_id}):
+        return 'branch_summary'
+    return None
+
+
+def _masa_single_dispatch_mixin(capture, endpoint, body, check_cancel, deadline, before):
+    from coretax_portal_request import CORETAX_BROWSER_REQUEST, CORETAX_SESSION_PREFIX
+
+    remaining = int((deadline - time.monotonic()) * 1000)
+    if remaining <= 0:
+        return None, 'budget'
+    js = ('async (doc, spec) => {'
+          'if (!(doc === document && location.href === spec.documentUrl)) return null;'
+          'const reply = await (' + CORETAX_BROWSER_REQUEST + ')(spec);'
+          'return doc === document && location.href === spec.documentUrl ? reply : null;}')
+    reply = capture._masa_document.evaluate(js, {
+        'documentUrl': capture._bound_url, 'origin': ORIGIN, 'method': 'POST',
+        'path': urlparse(endpoint).path, 'body': body, 'rawResponse': True,
+        'tokenPrefix': CORETAX_SESSION_PREFIX,
+        'timeoutMs': min(8000, remaining), 'maxChars': 4 * 1024 * 1024})
+    capture._cancel(check_cancel)
+    capture._verify_binding()
+    if isinstance(reply, dict) and reply.get('status') in (401, 403):
+        capture._reason('authorization-rejected')
+        return None, 'page_auth'
+    if not isinstance(reply, dict) or reply.get('status') != 200 or not isinstance(reply.get('raw'), str):
+        return None, 'transport'
+    packet = capture._l3b_take_packet(endpoint, body, 'POST',
+                                       min(deadline, time.monotonic() + 8),
+                                       check_cancel, after=before)
+    if packet is None:
+        return None, 'budget' if time.monotonic() >= deadline else 'packet'
+    if packet != reply['raw'].encode('utf-8'):
+        raise JsonSafetyError('Direct Masa single response contradicts original bytes')
+    return packet, 'verified'
+
+
+class _MasaSingleMixin:
+    """One reviewed single-request POST; no instance state of its own."""
+
+    def acquire_masa_single(self, endpoint, body, identity, check_cancel, deadline):
+        """Dispatch one reviewed single-request read; custody comes from observer.
+
+        Returns True only when exactly one finished 200 packet for the exact
+        body was observed with byte-identical bytes. Missing packet, auth
+        refusal or budget exhaustion returns False (whole-record fallback).
+        Identity contradictions and Stop stay fatal through _verify_binding.
+        """
+        from playwright.sync_api import Error as PlaywrightError
+
+        gate, started = 'session', time.monotonic()
+        self._cancel(check_cancel)
+        try:
+            self._verify_binding()
+            if (not self.masa_api_first or self._result is not None or self._reasons
+                    or self._masa_document is None
+                    or getattr(self.context, '_spt_financial_route_policy', None) != 'service_workers_blocked'):
+                return False
+            role = _masa_single_role(
+                getattr(self, '_masa_tax', None), endpoint, body, identity, self.record_id)
+            if role is None:
+                gate = 'endpoint_role'
+                return False
+            gate = 'guard'
+            doc_ok = self._masa_document.evaluate(
+                '(doc, spec) => doc === document && location.href === spec.route'
+                ' && navigator.language === "id-ID"'
+                ' && Intl.DateTimeFormat().resolvedOptions().timeZone === "Asia/Jakarta"',
+                {'route': self._bound_url})
+            self._cancel(check_cancel)
+            self._verify_binding()
+            if doc_ok is not True or self._reasons:
+                gate = 'guard'
+                return False
+            # A natural request may have landed during the guard evaluation;
+            # recheck absence immediately before dispatch so it is never duplicated.
+            if any(item.get('url') == endpoint
+                   for item in _scoped_observations(self)):
+                gate = 'initial_request'
+                return False
+            gate = 'transport'
+            packet, gate = _masa_single_dispatch_mixin(
+                self, endpoint, body, check_cancel, deadline, self._seen)
+            return packet is not None
+        except PlaywrightError:
+            gate = 'driver_error'
+            self._cancel(check_cancel)
+            self._verify_binding()
+            return False
+        finally:
+            self._masa_last_gate = gate
+            diagnostics.record(
+                'masa.direct_single_acquisition',
+                status='COMPLETE' if gate == 'verified' else 'PARTIAL',
+                masa_direct_gate=gate,
+                masa_direct_role={'PPN': 'ppn', 'PPh Unifikasi': 'unifikasi',
+                                  'PPh Pasal 21/26': 'pph21'}.get(
+                                      getattr(self, '_masa_tax', None), 'unresolved'),
+                duration_ms=(time.monotonic() - started) * 1000)
+
+
 class _MasaGridMixin:
     """Cohesive DetailJsonCapture behavior; no instance state of its own."""
 
@@ -4318,7 +4459,7 @@ class _MasaGridMixin:
                 pages=pages, total=total,
                 duration_ms=(time.monotonic() - started) * 1000)
 
-class DetailJsonCapture(_CaptureBindingMixin, _ComponentLifetimeMixin, _L7L10BLifetimeMixin, _L10CLifetimeMixin, _ReferenceProvidersMixin, _CorporateCatalogMixin, _CaptureSealingMixin, _CaptureManifestMixin, _RequestEventsMixin, _CaptureCustodyMixin, _L9GroupMixin, _ReviewedGridMixin, _L3bPacketMixin, _L3bPaginatorMixin, _L3bPagesMixin, _MasaGridMixin, _MasaSeedMixin):
+class DetailJsonCapture(_CaptureBindingMixin, _ComponentLifetimeMixin, _L7L10BLifetimeMixin, _L10CLifetimeMixin, _ReferenceProvidersMixin, _CorporateCatalogMixin, _CaptureSealingMixin, _CaptureManifestMixin, _RequestEventsMixin, _CaptureCustodyMixin, _L9GroupMixin, _ReviewedGridMixin, _L3bPacketMixin, _L3bPaginatorMixin, _L3bPagesMixin, _MasaGridMixin, _MasaSingleMixin, _MasaSeedMixin):
     """Enter before inspected View; bind only its verified page, then drain."""
 
     def __init__(self, context, page, record, scope, folder, *, ordinal=1, check_cancel=None,
