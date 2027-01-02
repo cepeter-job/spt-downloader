@@ -2,7 +2,7 @@
 
 from datetime import datetime
 
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import QSignalBlocker, Qt, QTimer
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QDialog, QFileDialog, QFormLayout, QHBoxLayout, QLineEdit,
     QMessageBox, QSpinBox, QTabWidget, QVBoxLayout, QWidget,
@@ -414,12 +414,18 @@ class SettingsDialog(_SettingsLayout, _StorageMaintenance, QDialog):
         try:
             stylesheet = build_theme_stylesheet(application, theme)
         except (OSError, KeyError, ValueError) as error:
+            diagnostics.record('settings.theme_failed', level='ERROR', error=error)
+            self._restore_theme_selection()
             self._save_failed(error)
             return
         application.setStyleSheet(stylesheet)
         self._applied_theme = theme
         self.status.setText(copy_text('settings.status.tema.diterapkan.simpan.untuk.menyimpan'))
         self.apply_preferences(dict(self.preferences, theme=theme))
+
+    def _restore_theme_selection(self):
+        with QSignalBlocker(self.theme):
+            self.theme.setCurrentIndex(self.theme.findData(self._applied_theme))
 
     def _save(self):
         if self.maintenance_busy:
@@ -504,7 +510,10 @@ class SettingsDialog(_SettingsLayout, _StorageMaintenance, QDialog):
         self.pending_vault_change = 'settings.message.login.sudah.dihapus'
         self.identifier.clear()
         self.password.clear()
-        if self._save_preferences(dict(self.preferences, identifier='')):
+        persisted = dict(self.preferences, identifier='', theme=self._applied_theme)
+        active_theme = self._applied_theme
+        if self._save_preferences(persisted):
+            self._applied_theme = active_theme
             self.status.setText(copy_text('settings.status.login.satu.yang.disimpan.sudah'))
 
     def _question(self, title, body):

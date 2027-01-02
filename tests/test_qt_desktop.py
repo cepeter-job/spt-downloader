@@ -1655,9 +1655,6 @@ def test_qt_settings_theme_field_and_popup_stay_compact(qt, tmp_path, monkeypatc
 
 
 def test_case_picker_popup_stays_compact(qt):
-    from PySide6.QtCore import Qt
-    from PySide6.QtTest import QTest
-
     from spt_desktop.qt_workspace import WorkspaceWindow
 
     window = WorkspaceWindow({'cases': lambda: None, 'spt': lambda: None}, lambda *_: None)
@@ -1668,23 +1665,48 @@ def test_case_picker_popup_stays_compact(qt):
             for index in range(8)
         ])
         qt.processEvents()
-        picker = window.case_picker
-        view = picker.view()
-        assert picker.isVisible()
-        QTest.keyClick(picker, Qt.Key.Key_F4)
-        for _ in range(100):
-            if view.isVisible():
-                break
-            QTest.qWait(20)
-        assert view.isVisible()
-        row_height = view.visualRect(view.currentIndex()).height()
-        assert 0 < row_height <= view.fontMetrics().height() + 12, (
-            view.sizeHintForRow(view.currentIndex().row()), view.viewport().size())
-        assert view.verticalScrollBar().maximum() > 0
-        QTest.keyClick(view, Qt.Key.Key_Escape)
-        assert not view.isVisible()
+        assert_popup_stays_compact(qt, window.case_picker)
     finally:
         window.close()
+
+
+def test_kkp_and_audit_program_popups_stay_compact(qt):
+    from spt_desktop.qt_audit_forms import combo
+    from spt_desktop.qt_kkp import KkpDialog
+
+    kkp = KkpDialog(None, 2026, {'PPh Badan': {'Worksheet': ['Object A', 'Object B']}}, lambda: None,
+                    lambda *_: None, lambda *_: None, lambda: None)
+    try:
+        kkp.show()
+        assert_popup_stays_compact(qt, kkp.dates['start'][0])
+        assert_popup_stays_compact(qt, kkp.choices['badan'].worksheet)
+    finally:
+        kkp.close()
+    field = combo([f'Choice {index}' for index in range(12)], 'Choice 0', editable=True)
+    try:
+        field.show()
+        assert_popup_stays_compact(qt, field)
+    finally:
+        field.close()
+
+
+def assert_popup_stays_compact(qt, picker):
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+
+    view = picker.view()
+    QTest.keyClick(picker, Qt.Key.Key_F4)
+    for _ in range(100):
+        if view.isVisible():
+            break
+        QTest.qWait(20)
+    assert view.isVisible()
+    row_height = view.visualRect(view.currentIndex()).height()
+    assert 0 < row_height <= view.fontMetrics().height() + 12, (
+        view.sizeHintForRow(view.currentIndex().row()), view.viewport().size())
+    assert view.verticalScrollBar().maximum() > 0
+    QTest.keyClick(view, Qt.Key.Key_Escape)
+    assert not view.isVisible()
 
 
 @pytest.mark.parametrize('custom', [False, True], ids=['built-in', 'drop-in-qss'])
@@ -1787,6 +1809,79 @@ def test_qt_settings_theme_applies_on_selection_and_save_persists(qt, tmp_path, 
     finally:
         if custom:
             ui_style.load_themes.cache_clear()
+        window.close()
+        qt.setStyleSheet(previous_stylesheet)
+        qt.setStyle(QStyleFactory.create(previous_style))
+        qt.setPalette(previous_palette)
+
+
+def test_qt_settings_theme_failure_keeps_applied_selection(qt, tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QStyleFactory
+
+    from spt_desktop import qt_settings
+    from spt_desktop.desktop_preferences import load_preferences
+    from spt_desktop.qt_app import QtWorkspaceApp
+    from spt_desktop.ui_style import apply_theme
+
+    monkeypatch.setattr(qt_settings, 'read_appportal_username', lambda: None)
+    previous_style = _current_style_key()
+    previous_stylesheet, previous_palette = qt.styleSheet(), qt.palette()
+    apply_theme(qt)
+    window = QtWorkspaceApp(tmp_path, automatic_updates=False)
+    try:
+        window.settings_button.click()
+        dialog = window._tool_dialog
+        index = dialog.theme.findData('dark')
+        with monkeypatch.context() as failure:
+            failure.setattr(qt_settings, 'build_theme_stylesheet',
+                            lambda *_: (_ for _ in ()).throw(OSError('synthetic theme failure')))
+            dialog.theme.setCurrentIndex(index)
+        assert dialog.theme.currentData() == 'light'
+        assert '#0b66b4' in qt.styleSheet()
+        assert window.centralWidget().property('workspaceTheme') == 'light'
+        dialog.save_button.click()
+        assert load_preferences(tmp_path)['theme'] == 'light'
+        assert window.centralWidget().property('workspaceTheme') == 'light'
+    finally:
+        if window._tool_dialog is not None:
+            window._tool_dialog.reject()
+        window.close()
+        qt.setStyleSheet(previous_stylesheet)
+        qt.setStyle(QStyleFactory.create(previous_style))
+        qt.setPalette(previous_palette)
+
+
+@pytest.mark.parametrize('reopen', [False, True])
+def test_qt_settings_delete_login_preserves_active_theme(qt, tmp_path, monkeypatch, reopen):
+    from PySide6.QtWidgets import QStyleFactory
+
+    from spt_desktop import qt_settings
+    from spt_desktop.desktop_preferences import load_preferences
+    from spt_desktop.qt_app import QtWorkspaceApp
+    from spt_desktop.ui_style import apply_theme
+
+    monkeypatch.setattr(qt_settings, 'read_appportal_username', lambda: None)
+    monkeypatch.setattr(qt_settings, 'delete_appportal_username', lambda: None)
+    monkeypatch.setattr(qt_settings, 'delete_login', lambda *_: None)
+    previous_style = _current_style_key()
+    previous_stylesheet, previous_palette = qt.styleSheet(), qt.palette()
+    apply_theme(qt)
+    window = QtWorkspaceApp(tmp_path, automatic_updates=False)
+    try:
+        window.settings_button.click()
+        dialog = window._tool_dialog
+        dialog.theme.setCurrentIndex(dialog.theme.findData('dark'))
+        if reopen:
+            dialog.reject()
+            window.settings_button.click()
+            dialog = window._tool_dialog
+        dialog._remove_login()
+        assert load_preferences(tmp_path)['theme'] == 'dark'
+        assert '#83b9ff' in qt.styleSheet()
+        assert window.centralWidget().property('workspaceTheme') == 'dark'
+    finally:
+        if window._tool_dialog is not None:
+            window._tool_dialog.reject()
         window.close()
         qt.setStyleSheet(previous_stylesheet)
         qt.setStyle(QStyleFactory.create(previous_style))
