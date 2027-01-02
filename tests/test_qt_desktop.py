@@ -1674,12 +1674,17 @@ def test_kkp_and_audit_program_popups_stay_compact(qt):
     from spt_desktop.qt_audit_forms import combo
     from spt_desktop.qt_kkp import KkpDialog
 
-    kkp = KkpDialog(None, 2026, {'PPh Badan': {'Worksheet': ['Object A', 'Object B']}}, lambda: None,
+    catalog = {'rupiah': {f'Worksheet {index}': ['Object A', 'Object B'] for index in range(12)}}
+    kkp = KkpDialog(None, 2026, catalog, lambda: None,
                     lambda *_: None, lambda *_: None, lambda: None)
     try:
         kkp.show()
         assert_popup_stays_compact(qt, kkp.dates['start'][0])
-        assert_popup_stays_compact(qt, kkp.choices['badan'].worksheet)
+        kkp.taxes['rupiah'].setChecked(True)
+        kkp.tabs.setCurrentWidget(kkp.choices['rupiah'])
+        worksheet = kkp.choices['rupiah'].worksheet
+        worksheet.setCurrentIndex(0)
+        assert_popup_stays_compact(qt, worksheet)
     finally:
         kkp.close()
     field = combo([f'Choice {index}' for index in range(12)], 'Choice 0', editable=True)
@@ -1876,9 +1881,11 @@ def test_qt_settings_delete_login_preserves_active_theme(qt, tmp_path, monkeypat
             window.settings_button.click()
             dialog = window._tool_dialog
         dialog._remove_login()
-        assert load_preferences(tmp_path)['theme'] == 'dark'
+        assert load_preferences(tmp_path)['theme'] == 'light'
         assert '#83b9ff' in qt.styleSheet()
         assert window.centralWidget().property('workspaceTheme') == 'dark'
+        dialog.save_button.click()
+        assert load_preferences(tmp_path)['theme'] == 'dark'
     finally:
         if window._tool_dialog is not None:
             window._tool_dialog.reject()

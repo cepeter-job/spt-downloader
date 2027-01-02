@@ -13,7 +13,7 @@ from .credentials import (
     LOGIN_ORIGIN, delete_appportal_username, delete_login, read_appportal_username,
     save_appportal_username, save_login,
 )
-from .desktop_preferences import DETAIL_SOURCE_LABELS, save_preferences
+from .desktop_preferences import DETAIL_SOURCE_LABELS, load_preferences, save_preferences
 from .job_maintenance import delete_incomplete_jobs, inspect_job_storage
 from .job_pruning import preview_published_jobs, prune_published_jobs
 from .paths import StorageFolderError, downloads_folder, validate_storage_folder
@@ -414,9 +414,8 @@ class SettingsDialog(_SettingsLayout, _StorageMaintenance, QDialog):
         try:
             stylesheet = build_theme_stylesheet(application, theme)
         except (OSError, KeyError, ValueError) as error:
-            diagnostics.record('settings.theme_failed', level='ERROR', error=error)
             self._restore_theme_selection()
-            self._save_failed(error)
+            self._theme_failed(error)
             return
         application.setStyleSheet(stylesheet)
         self._applied_theme = theme
@@ -470,6 +469,10 @@ class SettingsDialog(_SettingsLayout, _StorageMaintenance, QDialog):
             text = copy_text('settings.message.pengaturan.belum.disimpan.windows.menolak')
         self.status.setText(text)
 
+    def _theme_failed(self, error):
+        diagnostics.record('settings.failed', level='ERROR', error=error)
+        self.status.setText(copy_text('settings.message.tema.gagal.diterapkan'))
+
     def _save_preferences(self, preferences):
         try:
             save_preferences(self.workspace, preferences)
@@ -510,10 +513,12 @@ class SettingsDialog(_SettingsLayout, _StorageMaintenance, QDialog):
         self.pending_vault_change = 'settings.message.login.sudah.dihapus'
         self.identifier.clear()
         self.password.clear()
-        persisted = dict(self.preferences, identifier='', theme=self._applied_theme)
+        stored = load_preferences(self.workspace)
+        persisted = dict(self.preferences, identifier='', theme=stored['theme'])
         active_theme = self._applied_theme
         if self._save_preferences(persisted):
             self._applied_theme = active_theme
+            self.apply_preferences(dict(self.preferences, theme=active_theme))
             self.status.setText(copy_text('settings.status.login.satu.yang.disimpan.sudah'))
 
     def _question(self, title, body):
