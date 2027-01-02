@@ -4141,6 +4141,28 @@ def _masa_primary_body(tax, record_id):
     return None
 
 
+def _masa_single_role(tax, endpoint, body, identity, record_id):
+    """Exact reviewed single-request binding, or None (refuse before dispatch)."""
+    if not isinstance(body, dict) or type(body.get(identity)) is not str:
+        return None
+    if body.get(identity) != record_id:
+        return None
+    primary = _MASA_PRIMARY_ROLES.get(tax)
+    if primary is not None and endpoint == primary[0] and identity == primary[1]:
+        if body == _masa_primary_body(tax, record_id):
+            return 'primary'
+        return None
+    if (tax == 'PPN' and endpoint == _MASA_PPN_FOOTER_ENDPOINT
+            and identity == 'ReturnSheetRecordId'
+            and body == {'ReturnSheetRecordId': record_id, 'IsNormalVAT': True}):
+        return 'footer'
+    if (tax == 'PPh Pasal 21/26' and endpoint == _MASA_BRANCH_SUMMARY_ENDPOINT
+            and identity == 'ReturnSheetRecordId'
+            and body == {'ReturnSheetRecordId': record_id}):
+        return 'branch_summary'
+    return None
+
+
 class _MasaGridMixin:
     """Cohesive DetailJsonCapture behavior; no instance state of its own."""
 
@@ -4163,13 +4185,14 @@ class _MasaGridMixin:
                     or self._masa_document is None
                     or getattr(self.context, '_spt_financial_route_policy', None) != 'service_workers_blocked'):
                 return False
-            if (not isinstance(body, dict) or body.get(identity) != self.record_id
-                    or type(body.get(identity)) is not str):
-                gate = 'record_identity'
+            role = _masa_single_role(
+                getattr(self, '_masa_tax', None), endpoint, body, identity, self.record_id)
+            if role is None:
+                gate = 'endpoint_role'
                 return False
             gate = 'guard'
             doc_ok = self._masa_document.evaluate(
-                '(doc) => doc === document && location.href.startsWith(spec.route.split("?")[0])'
+                '(doc, spec) => doc === document && location.href === spec.route'
                 ' && navigator.language === "id-ID"'
                 ' && Intl.DateTimeFormat().resolvedOptions().timeZone === "Asia/Jakarta"',
                 {'route': self._bound_url})

@@ -2768,28 +2768,69 @@ def _protocol_capture_fake(defect, endpoint, route, obs, reasons, masa_reports,
     return fake
 
 
-@pytest.mark.parametrize('defect', [
-    'unknown-endpoint', 'cross-tax-endpoint', 'disabled', 'no-document', 'no-sw-policy',
-    'no-owner', 'deadline', 'guard', 'ambiguous', 'identity', 'non-str-identity', 'method',
-    'bad-frame', 'bad-status', 'seed-missing', 'payload', 'empty-null', 'non-dict-row',
-    'overflow', 'marker-none', 'marker-unparsed', 'marker-mismatch', 'marker-deadline',
-    'response-budget', 'pre-dispatch-owner', 'subms-deadline', 'http-error', 'auth-401',
-    'direct-missing', 'bytes', 'final-owner', 'extra-request', 'cleanup', 'driver-error',
-    'driver-stop', 'driver-binding', 'between-pages', 'record-identity', 'binding',
-    'prior-result', 'prior-reason', 'locale', 'timezone', 'stale-document', 'stale-transport',
-    'rows-drift', 'inventory-method', 'inventory-frame', 'inventory-status', 'grouped-marker',
-    'failed-seed', 'pre-reentry-replacement', 'payload-stop', 'seed-plan-stop',
-])
+def test_masa_single_guard_evaluates_in_real_browser(browser):
+    """Exact guard JS must parse and bind in a real page (regression: spec)."""
+    context = browser.new_context()
+    page = context.new_page()
+    route = MASA_FRAME
+    page.route('**/*', lambda route: route.fulfill(
+        content_type='text/html', body='<html><body>x</body></html>'))
+    page.goto(route)
+    guard = ('(doc, spec) => doc === document && location.href === spec.route'
+             ' && navigator.language === "id-ID"'
+             ' && Intl.DateTimeFormat().resolvedOptions().timeZone === "Asia/Jakarta"')
+    handle = page.evaluate_handle('() => document')
+    assert page.evaluate(guard, {'route': route}) is False  # locale may differ; must not raise
+    assert handle.evaluate(guard, {'route': route}) is False
+    context.close()
+
+
+def test_masa_requests_or_acquire_dispatches_only_when_absent():
+    """Pending/incomplete natural request refuses; absent endpoint dispatches once."""
+    from coretax_masa_observer import (_MasaBindingUnavailable, _MasaRequestAbsent,
+                                       _requests_or_acquire)
+    calls = []
+    record = {'record_id': RECORD}
+    endpoint = ORIGIN + '/returnsheet/api/prefillreturnsheet/nvat'
+    body = {'RecordId': RECORD, 'OnManualClick': False}
+
+    def capture_with(events):
+        return SimpleNamespace(
+            request_observations=lambda: list(events),
+            acquire_masa_single=lambda *a: calls.append(a) or True,
+            masa_api_first=True)
+
+    absent = capture_with([])
+    assert _requests_or_acquire(absent, record, SCOPE, endpoint, body, 'RecordId', None)
+    assert len(calls) == 1
+
+    pending = capture_with([{
+        'url': endpoint, 'method': 'POST', 'frame_url': MASA_FRAME, 'sequence': 1,
+        'request_json': body, 'status': None}])
+    calls.clear()
+    with pytest.raises(_MasaBindingUnavailable):
+        _requests_or_acquire(pending, record, SCOPE, endpoint, body, 'RecordId', None)
+    assert calls == []
+
+
 @pytest.mark.parametrize('defect', [
     'ok', 'disabled', 'no-document', 'no-sw-policy', 'identity', 'non-str-identity',
     'guard', 'http-error', 'auth-401', 'direct-missing', 'bytes', 'driver-error',
     'driver-stop', 'prior-result', 'prior-reason', 'deadline',
+    'unknown-endpoint', 'cross-tax-endpoint', 'extra-key', 'wrong-body',
 ])
 def test_acquire_masa_single_protocol_refusals_and_original_byte_gate(tmp_path, defect):
     """One reviewed POST; custody needs byte-identical observer packet."""
-    endpoint = ORIGIN + '/returnsheet/api/prefillreturnsheet/nvat'
+    endpoint = (
+        ORIGIN + '/returnsheet/api/loadndvat/synthetic-unknown' if defect == 'unknown-endpoint'
+        else ORIGIN + '/returnsheet/api/prefillreturnsheet/withholding-tax' if defect == 'cross-tax-endpoint'
+        else ORIGIN + '/returnsheet/api/prefillreturnsheet/nvat')
     body = {'RecordId': FOREIGN if defect == 'identity' else (7 if defect == 'non-str-identity' else RECORD),
             'OnManualClick': False}
+    if defect == 'extra-key':
+        body = {**body, 'Injected': True}
+    if defect == 'wrong-body':
+        body = {'RecordId': RECORD}
     raw_packet = b'{"IsSuccessful":true,"Payload":{"x":1}}'
     counters = {'dispatch': 0, 'guard': 0}
 
@@ -2853,9 +2894,21 @@ def test_acquire_masa_single_protocol_refusals_and_original_byte_gate(tmp_path, 
                 assert counters == {'dispatch': 1, 'guard': 1}
             if defect == 'auth-401':
                 assert fake._reasons == ['authorization-rejected']
-        entries = list(log)
+        list(log)
 
 
+@pytest.mark.parametrize('defect', [
+    'unknown-endpoint', 'cross-tax-endpoint', 'disabled', 'no-document', 'no-sw-policy',
+    'no-owner', 'deadline', 'guard', 'ambiguous', 'identity', 'non-str-identity', 'method',
+    'bad-frame', 'bad-status', 'seed-missing', 'payload', 'empty-null', 'non-dict-row',
+    'overflow', 'marker-none', 'marker-unparsed', 'marker-mismatch', 'marker-deadline',
+    'response-budget', 'pre-dispatch-owner', 'subms-deadline', 'http-error', 'auth-401',
+    'direct-missing', 'bytes', 'final-owner', 'extra-request', 'cleanup', 'driver-error',
+    'driver-stop', 'driver-binding', 'between-pages', 'record-identity', 'binding',
+    'prior-result', 'prior-reason', 'locale', 'timezone', 'stale-document', 'stale-transport',
+    'rows-drift', 'inventory-method', 'inventory-frame', 'inventory-status', 'grouped-marker',
+    'failed-seed', 'pre-reentry-replacement', 'payload-stop', 'seed-plan-stop',
+])
 def test_acquire_masa_grid_protocol_refusals_and_original_byte_gate(monkeypatch, tmp_path, defect):
     """Fast protocol doubles cover every refusal boundary of acquire_masa_grid."""
     record = selected('PPN')
