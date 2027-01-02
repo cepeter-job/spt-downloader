@@ -1244,6 +1244,29 @@ def test_layout_b_reflows_and_keeps_stop_visible(qt):
     actions['stop'] = lambda: stopped.append(True)
     window = WorkspaceWindow(actions, noop)
     try:
+        def layout_evidence():
+            area = window.screen().availableGeometry()
+            frame = window.frameGeometry()
+            viewport = window.scroll.viewport()
+            return (
+                f'delivered={(window.width(), window.height())} '
+                f'work_area={(area.x(), area.y(), area.width(), area.height())} '
+                f'frame={(frame.x(), frame.y(), frame.width(), frame.height())} '
+                f'viewport={(viewport.width(), viewport.height())} '
+                f'compact={window._compact_layout}')
+
+        def resize_workspace(width, height, *, compact, style):
+            target = (width, height)
+            window.resize(width, height)
+            assert _wait_for_qt(
+                lambda: (window.width(), window.height()) == target), (
+                    f'window manager did not deliver requested={target} {layout_evidence()}')
+            assert _wait_for_qt(
+                lambda: window._compact_layout is compact
+                and window.centralWidget().styleSheet() == style), (
+                    f'reflow mismatch requested={target} expected_compact={compact} '
+                    f'{layout_evidence()}')
+
         window.set_cases([('SYN-B', 'PT Contoh Fiktif', ('2025',))],
                          selected_case='SYN-B', year='2025',
                          context={'SYN-B': WorkspaceCase('0000000000000000', 'PT Contoh Fiktif', 'SYN-B',
@@ -1255,8 +1278,7 @@ def test_layout_b_reflows_and_keeps_stop_visible(qt):
                            generation=window.results_generation)
         window.show()
         qt.processEvents()
-        window.resize(960, 700)
-        qt.processEvents()
+        resize_workspace(960, 700, compact=False, style=wide_style)
         cards = window.columns.itemAt(0).widget()
         assert window.folder_panel.x() > cards.x(), (
             window.size(), window.screen().availableGeometry(), window.devicePixelRatioF())
@@ -1300,7 +1322,7 @@ def test_layout_b_reflows_and_keeps_stop_visible(qt):
             path.parent.mkdir(parents=True, exist_ok=True)
             assert window.grab().save(str(path), 'PNG')
 
-        window.resize(690, 580)
+        resize_workspace(690, 580, compact=True, style=wide_style + compact_style)
         window.set_job_state(active=True, scoped=True, stopping=False)
         qt.processEvents()
         assert window.folder_panel.y() > cards.y()
@@ -1316,9 +1338,24 @@ def test_layout_b_reflows_and_keeps_stop_visible(qt):
         if artifact:
             compact = path.with_stem(path.stem + '-compact')
             assert window.grab().save(str(compact), 'PNG')
-        window.resize(960, 700)
-        qt.processEvents()
-        assert window.centralWidget().styleSheet() == wide_style
+
+        resize_workspace(960, 700, compact=False, style=wide_style)
+
+        resize_workspace(420, 460, compact=True, style=wide_style + compact_style)
+        overflow = window.scroll.horizontalScrollBar()
+        assert overflow.isVisible() and overflow.maximum() > 0
+        viewport = window.scroll.viewport()
+        for key in ('kkp', 'audit_program', 'resume'):
+            button = window.editor_buttons[key]
+            window.scroll.ensureWidgetVisible(button, 0, 0)
+            bounds = button.rect().translated(button.mapTo(viewport, button.rect().topLeft()))
+            assert viewport.rect().contains(bounds), (key, bounds, viewport.size())
+            assert window.stop_button.isVisible()
+            stop_position = window.stop_button.mapTo(window, window.stop_button.rect().topLeft())
+            assert window.rect().contains(window.stop_button.rect().translated(stop_position))
+
+        resize_workspace(960, 700, compact=False, style=wide_style)
+        assert window.centralWidget().styleSheet() == wide_style, layout_evidence()
     finally:
         window.close()
 
@@ -1345,6 +1382,8 @@ def test_qt_workspace_flow_arrows_turn_green_when_step_done(qt):
         statuses = {'spt': 'receipt', 'mpn': 'partial', 'faktur': 'missing',
                     'kkp_ews': 'missing'}
         window.set_results(folder, statuses, generation=window.results_generation)
+        button = window.tool_buttons['consolidation']
+        assert button.accessibleDescription() == button.toolTip() == 'Belum siap'
         assert [arrow.property('flowState') for arrow in window.flow_arrows.values()] == [
             'done', '', '', '', '']
         statuses = {**statuses, 'mpn': 'complete'}
@@ -1359,6 +1398,7 @@ def test_qt_workspace_flow_arrows_turn_green_when_step_done(qt):
                     'consolidation': 'a' * 64, 'blockers': []}
         window.set_results(folder, statuses, generation=window.results_generation)
         assert window.tool_buttons['consolidation'].isEnabled()
+        assert button.accessibleDescription() == button.toolTip() == 'Siap dibuat'
         assert [arrow.property('flowState') for arrow in window.flow_arrows.values()] == [
             'done', 'done', 'done', '', '']
         window.invalidate_results()
@@ -1448,6 +1488,11 @@ def test_layout_b_reflows_at_startup_without_scrolling(qt, tmp_path, monkeypatch
         assert work_area.contains(window.frameGeometry())
         assert window.windowFlags() & Qt.WindowType.WindowMaximizeButtonHint
         viewport = window.scroll.viewport()
+        editor_row = [window.editor_buttons[key] for key in ('kkp', 'audit_program', 'resume')]
+        widths = [button.width() for button in editor_row]
+        assert max(widths) - min(widths) <= 1
+        assert len({button.height() for button in editor_row}) == 1
+        assert all(button.width() >= button.minimumSizeHint().width() for button in editor_row)
         actions = (*window.tool_buttons.values(), *window.editor_buttons.values(),
                    window.open_button, window.copy_path)
         for button in actions:
@@ -1558,6 +1603,55 @@ def test_qt_settings_saves_preferences_without_storing_password(qt, tmp_path, mo
         assert dialog.password.text() == ''
     finally:
         window.close()
+
+
+@pytest.mark.parametrize('theme', ['light', 'dark'])
+def test_qt_settings_theme_field_and_popup_stay_compact(qt, tmp_path, monkeypatch, theme):
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QStyleFactory
+
+    from spt_desktop import qt_settings
+    from spt_desktop.desktop_preferences import save_preferences
+    from spt_desktop.qt_app import QtWorkspaceApp
+    from spt_desktop.ui_style import apply_theme
+
+    monkeypatch.setattr(qt_settings, 'read_appportal_username', lambda: None)
+    monkeypatch.setattr(qt_settings, 'load_themes', lambda: [f'theme-{i:02}' for i in range(10)])
+    previous_style = _current_style_key()
+    previous_stylesheet, previous_palette = qt.styleSheet(), qt.palette()
+    save_preferences(tmp_path, {'theme': theme})
+    apply_theme(qt, theme)
+    window = QtWorkspaceApp(tmp_path, automatic_updates=False)
+    try:
+        window.show()
+        window.settings_button.click()
+        dialog = window._tool_dialog
+        selector = dialog.theme
+        qt.processEvents()
+        assert selector.width() < dialog.preferences_page.width() // 2
+        view = selector.view()
+        assert selector.isVisible()
+        QTest.keyClick(selector, Qt.Key.Key_F4)
+        for _ in range(100):
+            if view.isVisible():
+                break
+            QTest.qWait(20)
+        assert view.isVisible()
+        row_height = view.visualRect(view.currentIndex()).height()
+        assert 0 < row_height <= view.fontMetrics().height() + 12, (
+            view.sizeHintForRow(view.currentIndex().row()), view.viewport().size())
+        assert view.verticalScrollBar().maximum() > 0
+        QTest.keyClick(view, Qt.Key.Key_Escape)
+        assert not view.isVisible()
+        assert selector.currentData() == theme
+    finally:
+        if window._tool_dialog is not None:
+            window._tool_dialog.reject()
+        window.close()
+        qt.setStyleSheet(previous_stylesheet)
+        qt.setStyle(QStyleFactory.create(previous_style))
+        qt.setPalette(previous_palette)
 
 
 @pytest.mark.parametrize('custom', [False, True], ids=['built-in', 'drop-in-qss'])
@@ -3152,7 +3246,7 @@ def test_workspace_qss_generic_controls_keep_only_geometry_overrides():
     for kept in (
             'QPushButton[role="download"]',
             'QPushButton[role="consolidation"]',
-            'QPushButton[role="generator"]',
+            'QPushButton[role="editorAction"]',
             'auditState="eligible"',
             'auditState="blocked"',
             'resumeState="eligible"',

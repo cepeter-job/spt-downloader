@@ -2,10 +2,10 @@
 
 from datetime import datetime
 
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import QSize, Qt, QTimer
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QDialog, QFileDialog, QFormLayout, QHBoxLayout, QLineEdit,
-    QMessageBox, QSpinBox, QTabWidget, QVBoxLayout, QWidget,
+    QMessageBox, QSizePolicy, QSpinBox, QStyledItemDelegate, QTabWidget, QVBoxLayout, QWidget,
 )
 
 from . import diagnostics
@@ -28,6 +28,23 @@ _STORAGE_FIELDS = (
     ('failed', 'gagal.dibatalkan'), ('protected', 'protected.auto.clean'),
     ('retained', 'retained'), ('oversized', 'oversized'), ('size', 'ruang.data.privat'),
 )
+
+
+class _SettingsChoiceDelegate(QStyledItemDelegate):
+    def sizeHint(self, option, index):
+        metrics = option.fontMetrics
+        return QSize(metrics.horizontalAdvance(index.data() or '') + 12, metrics.height() + 8)
+
+
+def _settings_combo():
+    combo = QComboBox()
+    # Fusion's menu popup ignores maxVisibleItems. Use the scrolling list
+    # and measure its text rows without qt-material's item geometry.
+    combo.setStyleSheet('QComboBox { combobox-popup: 0; }')
+    view = combo.view()
+    view.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+    combo.setItemDelegate(_SettingsChoiceDelegate(view))
+    return combo
 
 
 def _mib(size):
@@ -78,15 +95,17 @@ class _SettingsLayout:
         self.password = QLineEdit()
         self.password.setEchoMode(QLineEdit.EchoMode.Password)
         self.appportal = QLineEdit(self.appportal_account)
-        self.browser = QComboBox()
+        self.browser = _settings_combo()
         self.browser.addItem(copy_text('settings.browser.edge'), 'msedge')
         self.browser.addItem(copy_text('settings.browser.chrome'), 'chrome')
         self.browser.setCurrentIndex(self.browser.findData(preferences['browser']))
-        self.detail_source = QComboBox()
+        self.detail_source = _settings_combo()
         for name, label in DETAIL_SOURCE_LABELS.items():
             self.detail_source.addItem(label, name)
         self.detail_source.setCurrentIndex(self.detail_source.findData(preferences['detail_source']))
-        self.theme = QComboBox()
+        self.theme = _settings_combo()
+        self.theme.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+        self.theme.setMaxVisibleItems(8)
         theme_labels = {
             'light': copy_text('settings.theme.light'),
             'dark': copy_text('settings.theme.dark'),
