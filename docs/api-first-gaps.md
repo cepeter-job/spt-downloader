@@ -10,11 +10,12 @@ Direct acquisition covers eighteen paginated grids: six PPN `loadndvat` grids (`
 
 | Gap | Endpoint | Current state | Source |
 | --- | --- | --- | --- |
-| PPN Induk primary | `/returnsheet/api/prefillreturnsheet/nvat` | Direct single-request (PR #724) | `coretax_json_capture.py:723` |
-| PPN `C` footer | `/returnsheet/api/loadndvat/lc-grid/footer` | Direct single-request (PR #724) | `coretax_json_capture.py:723` |
-| Unifikasi Induk `income-taxes` tree | `loadwtr` tree | Passive only | `docs/contracts/native-masa.md:43` |
-| PPh 21/26 Induk prefill (`onManualClick=false`) | `/returnsheet/api/prefillreturnsheet/article-2126` | Direct single-request (PR #724) | `coretax_pph21_observer.py:237` |
-| `Branch ID Summary` | Unpaginated grid | Direct single-request (PR #724) | `coretax_pph21_observer.py:237` |
+| PPN Induk primary | `/returnsheet/api/prefillreturnsheet/nvat` | Direct single-request (PR #724); exact-head live acceptance pending | `coretax_json_capture.py:723` |
+| PPN `C` footer | `/returnsheet/api/loadndvat/lc-grid/footer` | Direct single-request (PR #724); exact-head live acceptance pending, non-empty sample pending | `coretax_json_capture.py:723` |
+| Unifikasi Induk primary | `/returnsheet/api/prefillreturnsheet/withholding-tax` | Direct single-request (PR #724); exact-head live acceptance pending | `coretax_json_capture.py:723` |
+| Unifikasi Induk `income-taxes` tree | `loadwtr` tree | Passive only (distinct from the withholding-tax primary above) | `docs/contracts/native-masa.md:43` |
+| PPh 21/26 Induk prefill (`onManualClick=false`) | `/returnsheet/api/prefillreturnsheet/article-2126` | Direct single-request (PR #724); exact-head live acceptance pending | `coretax_pph21_observer.py:237` |
+| `Branch ID Summary` | Unpaginated grid | Direct single-request (PR #724); exact-head live acceptance pending | `coretax_pph21_observer.py:237` |
 
 Passive capture still projects these forms when the portal issues the request during the owned traversal. Direct acquisition fires only when the natural request was not observed; it never duplicates a natural request. An ordinary native refusal still falls back to whole-record DOM and may still yield a COMPLETE return. Missing or ambiguous final evidence stays PARTIAL. Identity, authorization, privacy and source contradictions are fatal.
 
@@ -40,12 +41,13 @@ Test steps for an authorized operator:
    python coretax.py --npwp <16 digits> --year <yyyy> --spt-only ppn --detail-source json-first --output <folder>
    ```
 
-2. In `run.json`, confirm the return used JSON, the Induk section is present, and `masa_direct` reports at most six `loadndvat` grid endpoints with no `attempted_endpoints` above six.
+2. In `run.json`, confirm the return used JSON, the Induk section is present, and `masa_direct` reports at most six `loadndvat` grid endpoints with no `attempted_endpoints` above six. This is parity evidence only: `masa_direct` counts grid acquisition, not the single-request path, so it cannot by itself prove direct dispatch.
 3. Confirm the Induk amounts match the portal form, including the totals that the `C` footer overrides.
 4. Repeat with a Normal and an amendment return, and with a return that has no `C` grid rows.
-5. Record the outcome in the table below. An ordinary native refusal falls back to whole-record DOM and may still yield a COMPLETE return. Missing or ambiguous final evidence stays PARTIAL. Identity, authorization, privacy and source contradictions are fatal.
+5. For a **direct-path** pass, separately attributable evidence is required per endpoint: the natural request was absent, exactly one direct dispatch fired (`masa.direct_single_acquisition` event with the endpoint's `verified` gate), the captured original 200 response was byte-identical to the in-page reply, and that packet was consumed by the native projection. Record only content-free evidence (exact head, workflow run/attempt, artifact, opaque scope, endpoint role, outcome). If the natural request was observed, or the evidence cannot distinguish which endpoint dispatched, classify the sample as passive / needs direct live acceptance, not a direct-path pass. The non-empty PPN `C`-footer gate stays pending until a sample with rows exists.
+6. Record the outcome in the table below. An ordinary native refusal falls back to whole-record DOM and may still yield a COMPLETE return. Missing or ambiguous final evidence stays PARTIAL. Identity, authorization, privacy and source contradictions are fatal.
 
-Passing this test at the implementation head proves the direct single-request path against the portal; the passive-only sample below remains historical evidence.
+Steps 1–4 are parity evidence; only step 5 establishes direct-path live acceptance. The passive-only samples in the Test outcome table below remain historical evidence for the samples named there.
 
 ## Corporate
 
