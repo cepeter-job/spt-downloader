@@ -1244,6 +1244,29 @@ def test_layout_b_reflows_and_keeps_stop_visible(qt):
     actions['stop'] = lambda: stopped.append(True)
     window = WorkspaceWindow(actions, noop)
     try:
+        def layout_evidence():
+            area = window.screen().availableGeometry()
+            frame = window.frameGeometry()
+            viewport = window.scroll.viewport()
+            return (
+                f'delivered={(window.width(), window.height())} '
+                f'work_area={(area.x(), area.y(), area.width(), area.height())} '
+                f'frame={(frame.x(), frame.y(), frame.width(), frame.height())} '
+                f'viewport={(viewport.width(), viewport.height())} '
+                f'compact={window._compact_layout}')
+
+        def resize_workspace(width, height, *, compact, style):
+            target = (width, height)
+            window.resize(width, height)
+            assert _wait_for_qt(
+                lambda: (window.width(), window.height()) == target), (
+                    f'window manager did not deliver requested={target} {layout_evidence()}')
+            assert _wait_for_qt(
+                lambda: window._compact_layout is compact
+                and window.centralWidget().styleSheet() == style), (
+                    f'reflow mismatch requested={target} expected_compact={compact} '
+                    f'{layout_evidence()}')
+
         window.set_cases([('SYN-B', 'PT Contoh Fiktif', ('2025',))],
                          selected_case='SYN-B', year='2025',
                          context={'SYN-B': WorkspaceCase('0000000000000000', 'PT Contoh Fiktif', 'SYN-B',
@@ -1255,8 +1278,7 @@ def test_layout_b_reflows_and_keeps_stop_visible(qt):
                            generation=window.results_generation)
         window.show()
         qt.processEvents()
-        window.resize(960, 700)
-        qt.processEvents()
+        resize_workspace(960, 700, compact=False, style=wide_style)
         cards = window.columns.itemAt(0).widget()
         assert window.folder_panel.x() > cards.x(), (
             window.size(), window.screen().availableGeometry(), window.devicePixelRatioF())
@@ -1300,7 +1322,7 @@ def test_layout_b_reflows_and_keeps_stop_visible(qt):
             path.parent.mkdir(parents=True, exist_ok=True)
             assert window.grab().save(str(path), 'PNG')
 
-        window.resize(690, 580)
+        resize_workspace(690, 580, compact=True, style=wide_style + compact_style)
         window.set_job_state(active=True, scoped=True, stopping=False)
         qt.processEvents()
         assert window.folder_panel.y() > cards.y()
@@ -1317,12 +1339,9 @@ def test_layout_b_reflows_and_keeps_stop_visible(qt):
             compact = path.with_stem(path.stem + '-compact')
             assert window.grab().save(str(compact), 'PNG')
 
-        window.resize(960, 700)
-        qt.processEvents()
-        assert window.centralWidget().styleSheet() == wide_style, window.size()
+        resize_workspace(960, 700, compact=False, style=wide_style)
 
-        window.resize(420, 460)
-        qt.processEvents()
+        resize_workspace(420, 460, compact=True, style=wide_style + compact_style)
         overflow = window.scroll.horizontalScrollBar()
         assert overflow.isVisible() and overflow.maximum() > 0
         viewport = window.scroll.viewport()
@@ -1334,6 +1353,9 @@ def test_layout_b_reflows_and_keeps_stop_visible(qt):
             assert window.stop_button.isVisible()
             stop_position = window.stop_button.mapTo(window, window.stop_button.rect().topLeft())
             assert window.rect().contains(window.stop_button.rect().translated(stop_position))
+
+        resize_workspace(960, 700, compact=False, style=wide_style)
+        assert window.centralWidget().styleSheet() == wide_style, layout_evidence()
     finally:
         window.close()
 
