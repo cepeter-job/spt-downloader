@@ -13,7 +13,7 @@ from .audit_program_api import (
     UPLOAD_ORIGINALITY, UPLOAD_ORIGINALITY_OPTIONS, UPLOAD_TYPE_TITLE, upload_date,
 )
 from .audit_program_review import upload_fields_from_text
-from .qt_workspace import action_button, plain_label
+from .qt_workspace import action_button, compact_combo, plain_label
 from .ui_copy import copy_text
 
 
@@ -26,7 +26,7 @@ def add_field(form, key, widget):
 
 
 def combo(values, current, *, editable=False):
-    field = QComboBox()
+    field = compact_combo(QComboBox())
     field.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
     field.setMinimumContentsLength(12)
     field.setEditable(editable)

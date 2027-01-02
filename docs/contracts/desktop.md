@@ -256,10 +256,13 @@ case-year without starting a worker. The frozen report's `checks` gate includes
 
 **Pengaturan → Tema** lists **Terang**, **Gelap**, and any
 [developer-bundled themes](../pengembangan.md#add-a-desktop-theme).
-The theme field fits its labels. Settings dropdowns use scrollable lists with
-rows sized from the current font. The theme list shows at most eight rows.
-**Simpan** applies the theme to the workspace and dialogs and saves it for
-the next launch.
+The theme field has the same width and expanding policy as the other Pengaturan
+inputs. Settings dropdowns use scrollable lists with rows sized from the
+current font. Selecting a theme applies it immediately to the workspace and
+dialogs and shows a status note. **Simpan** saves the selected theme for the
+next launch; it does not apply the theme.
+The workspace **Kasus Saya** picker uses the same scrollable, compact-row
+dropdown behavior so long case labels do not inflate the popup.
 Missing or unrecognized choices use **Terang**. The light palette uses
 qt-material `light_blue.xml` with brand blue `#0b66b4`; the dark palette uses
 `dark_blue.xml`. Both load from absolute package paths, so same-named files

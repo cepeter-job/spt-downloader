@@ -16,7 +16,7 @@ from .kkp_plan import (
     inventory_display_rows, parse_input, preview_digest, select_tax_objects, valid_catalog_label,
 )
 from .qt_interactions import _field, _table, _TableModel
-from .qt_workspace import action_button, plain_label
+from .qt_workspace import action_button, compact_combo, plain_label
 from .ui_copy import copy_text, format_text
 
 
@@ -42,7 +42,7 @@ class _CatalogChoice(QWidget):
         super().__init__()
         self.worksheets = {}
         layout = QVBoxLayout(self)
-        self.worksheet = QComboBox()
+        self.worksheet = compact_combo(QComboBox())
         self.objects = _object_list(kind in MULTI_OBJECT_TAXES)
         _field(layout, 'kkp.column.worksheet', self.worksheet)
         _field(layout, 'kkp.column.object', self.objects)
@@ -167,7 +167,7 @@ class _KkpLayout:
         for key, month in (('start', 0), ('end', 11)):
             row = QHBoxLayout()
             label = plain_label(copy_text(f'kkp.{key}'))
-            month_field = QComboBox()
+            month_field = compact_combo(QComboBox())
             month_field.addItems([f'{number:02}' for number in range(1, 13)])
             month_field.setCurrentIndex(month)
             year_field = QLineEdit(str(year))
@@ -215,7 +215,7 @@ class _KkpLayout:
         layout.addWidget(self.detail, 1)
         self.instruction = plain_label()
         layout.addWidget(self.instruction)
-        self.option = QComboBox()
+        self.option = compact_combo(QComboBox())
         self.option.currentIndexChanged.connect(self._selection_changed)
         self.objects = _object_list(True)
         self.objects.itemSelectionChanged.connect(self._selection_changed)

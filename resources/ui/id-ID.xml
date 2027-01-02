@@ -553,6 +553,8 @@ Seluruh capture dan checkpoint job terpilih akan dihapus secara permanen. Hasil 
   <string id="settings.theme.label">Tema</string>
   <string id="settings.theme.light">Terang</string>
   <string id="settings.theme.dark">Gelap</string>
+  <string id="settings.status.tema.diterapkan.simpan.untuk.menyimpan">Tema diterapkan. Simpan untuk menyimpan pilihan tema.</string>
+  <string id="settings.message.tema.gagal.diterapkan">Tema gagal diterapkan. Pilihan sebelumnya tetap digunakan.</string>
   <string id="settings.browser.edge">Microsoft Edge</string>
   <string id="settings.browser.chrome">Google Chrome</string>
   <string id="settings.field.label.jumlah.cache.job.0.nonaktif">jumlah cache job disimpan (0 = nonaktif)</string>
