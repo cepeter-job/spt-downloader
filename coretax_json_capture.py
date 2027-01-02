@@ -4310,7 +4310,7 @@ class _MasaSingleMixin:
                 duration_ms=(time.monotonic() - started) * 1000)
 
 
-def _masa_grid_admission(capture, table, record, endpoint, role):
+def _masa_grid_admission(capture, table, record, role):
     """Return the first admission gate that refuses, or None when admitted."""
     if role is None:
         return 'endpoint_role'
@@ -4318,7 +4318,6 @@ def _masa_grid_admission(capture, table, record, endpoint, role):
         return 'family_opt_in'
     if capture._result is not None or capture._reasons:
         return 'session'
-    capture._note_masa_direct_attempt(endpoint)
     if record['record_id'] != capture.record_id:
         return 'record_identity'
     if table.page is not capture._bound:
@@ -4367,10 +4366,11 @@ class _MasaGridMixin:
         self._cancel(check_cancel)
         try:
             self._verify_binding()
-            refused = _masa_grid_admission(self, table, record, endpoint, role)
+            refused = _masa_grid_admission(self, table, record, role)
             if refused is not None:
                 gate = refused
                 return False
+            self._note_masa_direct_attempt(endpoint)
             gate = 'owner'
             owner = table.element_handle(timeout=1000)
             if owner is None:
