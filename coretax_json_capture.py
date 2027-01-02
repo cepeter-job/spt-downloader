@@ -4210,7 +4210,6 @@ class _MasaSingleMixin:
         Identity contradictions and Stop stay fatal through _verify_binding.
         """
         from playwright.sync_api import Error as PlaywrightError
-        from coretax_portal_request import CORETAX_BROWSER_REQUEST, CORETAX_SESSION_PREFIX
 
         gate, started = 'session', time.monotonic()
         self._cancel(check_cancel)

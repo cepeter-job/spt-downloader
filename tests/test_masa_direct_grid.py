@@ -2768,21 +2768,52 @@ def _protocol_capture_fake(defect, endpoint, route, obs, reasons, masa_reports,
     return fake
 
 
-def test_masa_single_guard_positive_and_wrong_route_in_real_browser(browser):
-    """Production guard JS parses; locale/timezone are the owned-context gates."""
-    context = browser.new_context()
+def _positive_single_fake(page, route):
+    endpoint = ORIGIN + '/returnsheet/api/prefillreturnsheet/nvat'
+    body = {'RecordId': RECORD, 'OnManualClick': False}
+    raw = _SINGLE_RAW
+    fake = SimpleNamespace(
+        masa_api_first=True, _result=None, _reasons=[], _bound_url=route,
+        record_id=RECORD, _bound=page, _masa_tax='PPN', _seen=0,
+        _verify_binding=lambda: None, _cancel=lambda c=None: None,
+        context=SimpleNamespace(_spt_financial_route_policy='service_workers_blocked'))
+    fake._masa_document = page.evaluate_handle('() => document')
+    fake._l3b_take_packet = lambda url, q, method, deadline, cc, *, after: raw
+    fake._reason = lambda reason: fake._reasons.append(reason)
+    fake.request_observations = lambda: []
+    return fake, endpoint, body
+
+
+def test_masa_single_positive_production_guard_in_real_browser(browser):
+    """Actual acquire_masa_single dispatches once on owned id-ID page; wrong route refuses."""
+    context = browser.new_context(locale='id-ID', timezone_id='Asia/Jakarta',
+                                  service_workers='block')
+    context._spt_financial_route_policy = 'service_workers_blocked'
     page = context.new_page()
     route = MASA_FRAME
-    page.route('**/*', lambda r: r.fulfill(
-        content_type='text/html', body='<html><body>x</body></html>'))
+    raw = _SINGLE_RAW.decode()
+    seen = []
+
+    def handler(r):
+        if '/prefillreturnsheet/nvat' in r.request.url:
+            seen.append(r.request.url)
+            r.fulfill(status=200, content_type='application/json', body=raw)
+        else:
+            r.fulfill(content_type='text/html', body='<html><body>x</body></html>')
+
+    page.route('**/*', handler)
     page.goto(route)
-    guard = ('(doc, spec) => doc === document && location.href === spec.route'
-             ' && navigator.language === "id-ID"'
-             ' && Intl.DateTimeFormat().resolvedOptions().timeZone === "Asia/Jakarta"')
-    handle = page.evaluate_handle('() => document')
-    # Must not raise ReferenceError (regression); wrong route is False.
-    assert handle.evaluate(guard, {'route': route + '/other'}) is False
-    assert page.evaluate(guard, {'route': route + '/other'}) is False
+    page.evaluate("""() => sessionStorage.setItem('cats-angular-clientuser:synthetic',
+        JSON.stringify({token_type:'Bearer',access_token:'synthetic-fixture'}))""")
+    fake, endpoint, body = _positive_single_fake(page, route)
+    assert DetailJsonCapture.acquire_masa_single(
+        fake, endpoint, body, 'RecordId', None, time.monotonic() + 30) is True
+    assert len(seen) == 1
+    # Wrong route: guard must refuse with zero further dispatch.
+    fake._bound_url = route + '/other'
+    assert DetailJsonCapture.acquire_masa_single(
+        fake, endpoint, body, 'RecordId', None, time.monotonic() + 30) is False
+    assert len(seen) == 1
     context.close()
 
 
@@ -2823,15 +2854,10 @@ def test_masa_requests_or_acquire_dispatches_only_when_absent():
     assert calls == []
 
 
-@pytest.mark.parametrize('defect', [
-    'ok', 'disabled', 'no-document', 'no-sw-policy', 'identity', 'non-str-identity',
-    'guard', 'http-error', 'auth-401', 'direct-missing', 'bytes', 'driver-error',
-    'driver-stop', 'prior-result', 'prior-reason', 'deadline',
-    'unknown-endpoint', 'cross-tax-endpoint', 'extra-key', 'wrong-body',
-    'numeric-bool', 'late-natural',
-])
-def test_acquire_masa_single_protocol_refusals_and_original_byte_gate(tmp_path, defect):
-    """One reviewed POST; custody needs byte-identical observer packet."""
+_SINGLE_RAW = b'{"IsSuccessful":true,"Payload":{"x":1}}'
+
+
+def _single_case(defect):
     endpoint = (
         ORIGIN + '/returnsheet/api/loadndvat/synthetic-unknown' if defect == 'unknown-endpoint'
         else ORIGIN + '/returnsheet/api/prefillreturnsheet/withholding-tax' if defect == 'cross-tax-endpoint'
@@ -2844,8 +2870,18 @@ def test_acquire_masa_single_protocol_refusals_and_original_byte_gate(tmp_path, 
         body = {'RecordId': RECORD}
     if defect == 'numeric-bool':
         body = {'RecordId': RECORD, 'OnManualClick': 0}
-    raw_packet = b'{"IsSuccessful":true,"Payload":{"x":1}}'
+    return endpoint, body
+
+
+def _single_fake(defect, endpoint, body):
     counters = {'dispatch': 0, 'guard': 0}
+    fake = SimpleNamespace(
+        masa_api_first=defect != 'disabled',
+        _result={} if defect == 'prior-result' else None,
+        _reasons=['prior'] if defect == 'prior-reason' else [],
+        _bound_url=MASA_FRAME, record_id=RECORD,
+        _bound=SimpleNamespace(wait_for_timeout=lambda ms: None),
+        _masa_tax='PPN', _seen=0, _verify_binding=lambda: None)
 
     def evaluate(js, spec):
         if 'documentUrl' not in spec:
@@ -2861,36 +2897,37 @@ def test_acquire_masa_single_protocol_refusals_and_original_byte_gate(tmp_path, 
         if defect == 'http-error':
             return {'status': 503}
         assert spec['body'] == body
-        return {'status': 200, 'raw': raw_packet.decode() + (' ' if defect == 'bytes' else '')}
+        return {'status': 200, 'raw': _SINGLE_RAW.decode() + (' ' if defect == 'bytes' else '')}
 
     def take(url, q, method, deadline, check_cancel, *, after):
-        if defect == 'direct-missing':
-            return None
-        return raw_packet
+        return None if defect == 'direct-missing' else _SINGLE_RAW
 
     def stop(*args):
         if defect == 'driver-stop' and counters['dispatch']:
             raise KeyboardInterrupt
 
-    page = SimpleNamespace(wait_for_timeout=lambda ms: None)
-    fake = SimpleNamespace(
-        masa_api_first=defect != 'disabled',
-        _result={} if defect == 'prior-result' else None,
-        _reasons=['prior'] if defect == 'prior-reason' else [],
-        _bound_url=MASA_FRAME,
-        record_id=RECORD,
-        _bound=page,
-        _masa_tax='PPN',
-        context=SimpleNamespace(_spt_financial_route_policy=None if defect == 'no-sw-policy' else 'service_workers_blocked'),
-        _masa_document=None if defect == 'no-document' else SimpleNamespace(evaluate=evaluate),
-        _seen=0,
-        _verify_binding=lambda: None,
-        _cancel=stop,
-        _l3b_take_packet=take,
-        _reason=lambda reason: fake._reasons.append(reason),
-        request_observations=lambda: (
-            [{'url': endpoint, 'sequence': 5}] if getattr(fake, '_late', False) else []),
-    )
+    fake.context = SimpleNamespace(
+        _spt_financial_route_policy=None if defect == 'no-sw-policy' else 'service_workers_blocked')
+    fake._masa_document = None if defect == 'no-document' else SimpleNamespace(evaluate=evaluate)
+    fake._cancel = stop
+    fake._l3b_take_packet = take
+    fake._reason = lambda reason: fake._reasons.append(reason)
+    fake.request_observations = lambda: (
+        [{'url': endpoint, 'sequence': 5}] if getattr(fake, '_late', False) else [])
+    return fake, counters
+
+
+@pytest.mark.parametrize('defect', [
+    'ok', 'disabled', 'no-document', 'no-sw-policy', 'identity', 'non-str-identity',
+    'guard', 'http-error', 'auth-401', 'direct-missing', 'bytes', 'driver-error',
+    'driver-stop', 'prior-result', 'prior-reason', 'deadline',
+    'unknown-endpoint', 'cross-tax-endpoint', 'extra-key', 'wrong-body',
+    'numeric-bool', 'late-natural',
+])
+def test_acquire_masa_single_protocol_refusals_and_original_byte_gate(tmp_path, defect):
+    """One reviewed POST; custody needs byte-identical observer packet."""
+    endpoint, body = _single_case(defect)
+    fake, counters = _single_fake(defect, endpoint, body)
 
     def acquire():
         return DetailJsonCapture.acquire_masa_single(
