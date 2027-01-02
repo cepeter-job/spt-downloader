@@ -1,4 +1,5 @@
 """Opt-in Masa/PPh21 direct missing-page acquisition retains original custody."""
+from contextlib import contextmanager
 from copy import deepcopy
 import hashlib
 import html
@@ -156,6 +157,57 @@ for(const property of ['value','checked'])Object.defineProperty(HTMLInputElement
 """
 
 
+def _grid_reply(data, total, *, index=None, successful=True):
+    return {'IsSuccessful': successful, 'Payload': {
+        'Data': data, 'TotalRecords': total, 'Index': index}}
+
+
+def _probe_defect_reply(defect, page, total, *, amount_field, changed_prefix,
+                        allow_unsuccessful=False):
+    if defect == 'probe-short':
+        return _grid_reply(page[:10], total)
+    if defect == 'probe-prefix':
+        changed = deepcopy(page)
+        field, value = changed_prefix
+        changed[0][field] = value
+        return _grid_reply(changed, total)
+    convert = {'probe-prefix-type-num-str': str, 'probe-prefix-type-str-num': int}.get(defect)
+    if convert is not None:
+        changed = deepcopy(page)
+        changed[0][amount_field] = convert(changed[0][amount_field])
+        return _grid_reply(changed, total)
+    if defect == 'probe-unsupported-shape':
+        return _grid_reply(page, total, index=1)
+    if defect == 'probe-changed-total-bad-shape':
+        return _grid_reply(page, total + 1, index=1)
+    if not allow_unsuccessful:
+        return None
+    if defect == 'probe-unsuccessful':
+        return {'IsSuccessful': False}
+    if defect == 'probe-unsuccessful-changed-total':
+        return _grid_reply(page, total + 1, successful=False)
+    if defect == 'probe-unsuccessful-changed-total-bad-shape':
+        return _grid_reply('unsupported', total + 1, index=1, successful=False)
+    return None
+
+
+def _fixture_grid_reply(rows, query, total, defect, *, amount_field, changed_prefix,
+                        allow_unsuccessful=False):
+    if query['Rows'] == 100 and defect is not None:
+        probe = _probe_defect_reply(
+            defect, rows[:100], total, amount_field=amount_field,
+            changed_prefix=changed_prefix, allow_unsuccessful=allow_unsuccessful)
+        if probe is not None:
+            return probe
+    first = query['First']
+    page = rows[first:first + query['Rows']]
+    if defect == 'changed-total':
+        return _grid_reply(page, total + 1)
+    if defect == 'short':
+        return _grid_reply(page[:-1], total)
+    return _grid_reply(page, total)
+
+
 class DirectPpnFixture(MasaFixture):
     def __init__(self, browser_instance, *, total=25, size=10, seed_first=0, defect=None,
                  locale='id-ID', timezone='Asia/Jakarta'):
@@ -190,35 +242,6 @@ class DirectPpnFixture(MasaFixture):
     def shape(self, suffix):
         return next(t for f in self.native['forms'] for t in f['tables'] if t['name'] == suffix)
 
-    def _probe_defect_reply(self, rows, q, total):
-        if q['Rows'] != 100:
-            return None
-        if self.direct_defect == 'probe-short':
-            return {'IsSuccessful': True, 'Payload': {
-                'Data': rows[:10], 'TotalRecords': total, 'Index': None}}
-        if self.direct_defect == 'probe-prefix':
-            changed = deepcopy(rows[:q['Rows']])
-            changed[0]['Name'] = 'SYNTHETIC CHANGED BUYER'
-            return {'IsSuccessful': True, 'Payload': {
-                'Data': changed, 'TotalRecords': total, 'Index': None}}
-        if self.direct_defect == 'probe-prefix-type-num-str':
-            changed = deepcopy(rows[:q['Rows']])
-            changed[0]['TaxBase'] = str(changed[0]['TaxBase'])
-            return {'IsSuccessful': True, 'Payload': {
-                'Data': changed, 'TotalRecords': total, 'Index': None}}
-        if self.direct_defect == 'probe-prefix-type-str-num':
-            changed = deepcopy(rows[:q['Rows']])
-            changed[0]['TaxBase'] = int(changed[0]['TaxBase'])
-            return {'IsSuccessful': True, 'Payload': {
-                'Data': changed, 'TotalRecords': total, 'Index': None}}
-        if self.direct_defect == 'probe-unsupported-shape':
-            return {'IsSuccessful': True, 'Payload': {
-                'Data': rows[:q['Rows']], 'TotalRecords': total, 'Index': 1}}
-        if self.direct_defect == 'probe-changed-total-bad-shape':
-            return {'IsSuccessful': True, 'Payload': {
-                'Data': rows[:q['Rows']], 'TotalRecords': total + 1, 'Index': 1}}
-        return None
-
     def route(self, route):
         req = route.request
         url = req.url
@@ -231,34 +254,18 @@ class DirectPpnFixture(MasaFixture):
             self.requests.append((url, req.method))
             q = req.post_data_json
             rows = self.rows_by_url[url]
-            total = len(rows)
+            defect = None
             if req.header_value('authorization') is not None:
                 self.direct.append((url, q['First']))
-                if self.direct_defect == 'http':
+                defect = self.direct_defect
+                if defect == 'http':
                     return route.fulfill(status=503, content_type='application/json', body='{}')
-                if self.direct_defect == 'auth':
+                if defect == 'auth':
                     return route.fulfill(status=403, content_type='application/json', body='{}')
-                if self.direct_defect == 'changed-total':
-                    return route.fulfill(content_type='application/json', body=json.dumps({
-                        'IsSuccessful': True,
-                        'Payload': {'Data': rows[q['First']:q['First'] + q['Rows']],
-                                    'TotalRecords': total + 1, 'Index': None},
-                    }))
-                if self.direct_defect == 'short':
-                    sliced = rows[q['First']:q['First'] + q['Rows']]
-                    return route.fulfill(content_type='application/json', body=json.dumps({
-                        'IsSuccessful': True,
-                        'Payload': {'Data': sliced[:-1], 'TotalRecords': total, 'Index': None},
-                    }))
-                probe_reply = self._probe_defect_reply(rows, q, total)
-                if probe_reply is not None:
-                    return route.fulfill(
-                        content_type='application/json', body=json.dumps(probe_reply))
-            return route.fulfill(content_type='application/json', body=json.dumps({
-                'IsSuccessful': True,
-                'Payload': {'Data': rows[q['First']:q['First'] + q['Rows']],
-                            'TotalRecords': total, 'Index': None},
-            }))
+            reply = _fixture_grid_reply(
+                rows, q, len(rows), defect, amount_field='TaxBase',
+                changed_prefix=('Name', 'SYNTHETIC CHANGED BUYER'))
+            return route.fulfill(content_type='application/json', body=json.dumps(reply))
         return super().route(route)
 
     def table(self, selector, grid, group):
@@ -330,41 +337,6 @@ class DirectUnifikasiFixture(UnifikasiNativeFixture):
         super().__init__(_OwnedBrowser(browser_instance), 'PPh Unifikasi', defect=defect if defect in (
             'unreviewed-query', 'filtered') else None)
 
-    def _probe_defect_reply(self, rows, q, total):
-        if self.direct_defect == 'probe-short':
-            return {'IsSuccessful': True, 'Payload': {
-                'Data': rows[:10], 'TotalRecords': total, 'Index': None}}
-        if self.direct_defect == 'probe-prefix':
-            changed = deepcopy(rows[:q['Rows']])
-            changed[0]['TaxBase'] = 999999
-            return {'IsSuccessful': True, 'Payload': {
-                'Data': changed, 'TotalRecords': total, 'Index': None}}
-        if self.direct_defect == 'probe-prefix-type-num-str':
-            changed = deepcopy(rows[:q['Rows']])
-            changed[0]['TaxBase'] = str(changed[0]['TaxBase'])
-            return {'IsSuccessful': True, 'Payload': {
-                'Data': changed, 'TotalRecords': total, 'Index': None}}
-        if self.direct_defect == 'probe-prefix-type-str-num':
-            changed = deepcopy(rows[:q['Rows']])
-            changed[0]['TaxBase'] = int(changed[0]['TaxBase'])
-            return {'IsSuccessful': True, 'Payload': {
-                'Data': changed, 'TotalRecords': total, 'Index': None}}
-        if self.direct_defect == 'probe-unsupported-shape':
-            return {'IsSuccessful': True, 'Payload': {
-                'Data': rows[:q['Rows']], 'TotalRecords': total, 'Index': 1}}
-        if self.direct_defect == 'probe-changed-total-bad-shape':
-            return {'IsSuccessful': True, 'Payload': {
-                'Data': rows[:q['Rows']], 'TotalRecords': total + 1, 'Index': 1}}
-        if self.direct_defect == 'probe-unsuccessful':
-            return {'IsSuccessful': False}
-        if self.direct_defect == 'probe-unsuccessful-changed-total':
-            return {'IsSuccessful': False, 'Payload': {
-                'Data': rows[:q['Rows']], 'TotalRecords': total + 1, 'Index': None}}
-        if self.direct_defect == 'probe-unsuccessful-changed-total-bad-shape':
-            return {'IsSuccessful': False, 'Payload': {
-                'Data': 'unsupported', 'TotalRecords': total + 1, 'Index': 1}}
-        return None
-
     def route(self, route):
         req = route.request
         url = req.url
@@ -383,28 +355,15 @@ class DirectUnifikasiFixture(UnifikasiNativeFixture):
                     and not getattr(self, 'seed_failed', False)):
                 self.seed_failed = True
                 return route.abort()
+            defect = None
             if req.header_value('authorization') is not None:
                 self.direct.append((suffix, q['First']))
-                if self.direct_defect == 'auth':
+                defect = self.direct_defect
+                if defect == 'auth':
                     return route.fulfill(status=403, content_type='application/json', body='{}')
-                if self.direct_defect == 'changed-total':
-                    return self.json(route, {'IsSuccessful': True, 'Payload': {
-                        'Data': rows[q['First']:q['First'] + q['Rows']],
-                        'TotalRecords': total + 1, 'Index': None,
-                    }})
-                if self.direct_defect == 'short':
-                    sliced = rows[q['First']:q['First'] + q['Rows']]
-                    return self.json(route, {'IsSuccessful': True, 'Payload': {
-                        'Data': sliced[:-1], 'TotalRecords': total, 'Index': None,
-                    }})
-                if q['Rows'] == 100:
-                    probe_reply = self._probe_defect_reply(rows, q, total)
-                    if probe_reply is not None:
-                        return self.json(route, probe_reply)
-            return self.json(route, {'IsSuccessful': True, 'Payload': {
-                'Data': rows[q['First']:q['First'] + q['Rows']],
-                'TotalRecords': total, 'Index': None,
-            }})
+            return self.json(route, _fixture_grid_reply(
+                rows, q, total, defect, amount_field='TaxBase',
+                changed_prefix=('TaxBase', 999999), allow_unsuccessful=True))
         return super().route(route)
 
     def table(self, selector, suffix, group):
@@ -450,41 +409,6 @@ class DirectPph21Fixture(Pph21Fixture):
             branch_summary=branch_summary,
         )
 
-    def _probe_defect_reply(self, rows, q, total):
-        if self.direct_defect == 'probe-short':
-            return {'IsSuccessful': True, 'Payload': {
-                'Data': rows[:10], 'TotalRecords': total, 'Index': None}}
-        if self.direct_defect == 'probe-prefix':
-            changed = deepcopy(rows[:q['Rows']])
-            changed[0]['GrossIncome'] = 999999
-            return {'IsSuccessful': True, 'Payload': {
-                'Data': changed, 'TotalRecords': total, 'Index': None}}
-        if self.direct_defect == 'probe-prefix-type-num-str':
-            changed = deepcopy(rows[:q['Rows']])
-            changed[0]['GrossIncome'] = str(changed[0]['GrossIncome'])
-            return {'IsSuccessful': True, 'Payload': {
-                'Data': changed, 'TotalRecords': total, 'Index': None}}
-        if self.direct_defect == 'probe-prefix-type-str-num':
-            changed = deepcopy(rows[:q['Rows']])
-            changed[0]['GrossIncome'] = int(changed[0]['GrossIncome'])
-            return {'IsSuccessful': True, 'Payload': {
-                'Data': changed, 'TotalRecords': total, 'Index': None}}
-        if self.direct_defect == 'probe-unsupported-shape':
-            return {'IsSuccessful': True, 'Payload': {
-                'Data': rows[:q['Rows']], 'TotalRecords': total, 'Index': 1}}
-        if self.direct_defect == 'probe-changed-total-bad-shape':
-            return {'IsSuccessful': True, 'Payload': {
-                'Data': rows[:q['Rows']], 'TotalRecords': total + 1, 'Index': 1}}
-        if self.direct_defect == 'probe-unsuccessful':
-            return {'IsSuccessful': False}
-        if self.direct_defect == 'probe-unsuccessful-changed-total':
-            return {'IsSuccessful': False, 'Payload': {
-                'Data': rows[:q['Rows']], 'TotalRecords': total + 1, 'Index': None}}
-        if self.direct_defect == 'probe-unsuccessful-changed-total-bad-shape':
-            return {'IsSuccessful': False, 'Payload': {
-                'Data': 'unsupported', 'TotalRecords': total + 1, 'Index': 1}}
-        return None
-
     def route(self, route):
         req = route.request
         url = req.url
@@ -497,32 +421,16 @@ class DirectPph21Fixture(Pph21Fixture):
                 str(1200 + i) if self.direct_defect == 'probe-prefix-type-str-num'
                 else 1200 + i)} for i in range(total)]
             q = req.post_data_json
+            defect = None
             if req.header_value('authorization') is not None:
                 self.direct.append((suffix, q['First']))
-                if self.direct_defect == 'auth':
+                defect = self.direct_defect
+                if defect == 'auth':
                     return route.fulfill(status=403, content_type='application/json', body='{}')
-                if self.direct_defect == 'changed-total':
-                    return route.fulfill(content_type='application/json', body=json.dumps({
-                        'IsSuccessful': True,
-                        'Payload': {'Data': rows[q['First']:q['First'] + q['Rows']],
-                                    'TotalRecords': total + 1, 'Index': None},
-                    }))
-                if self.direct_defect == 'short':
-                    sliced = rows[q['First']:q['First'] + q['Rows']]
-                    return route.fulfill(content_type='application/json', body=json.dumps({
-                        'IsSuccessful': True,
-                        'Payload': {'Data': sliced[:-1], 'TotalRecords': total, 'Index': None},
-                    }))
-                if q['Rows'] == 100:
-                    probe_reply = self._probe_defect_reply(rows, q, total)
-                    if probe_reply is not None:
-                        return route.fulfill(
-                            content_type='application/json', body=json.dumps(probe_reply))
-            return route.fulfill(content_type='application/json', body=json.dumps({
-                'IsSuccessful': True,
-                'Payload': {'Data': rows[q['First']:q['First'] + q['Rows']],
-                            'TotalRecords': total, 'Index': None},
-            }))
+            reply = _fixture_grid_reply(
+                rows, q, total, defect, amount_field='GrossIncome',
+                changed_prefix=('GrossIncome', 999999), allow_unsuccessful=True)
+            return route.fulfill(content_type='application/json', body=json.dumps(reply))
         return super().route(route)
 
     def table(self, suffix, form, group):
@@ -1400,17 +1308,23 @@ def test_unifikasi_direct_probe_rejection_falls_back_to_seed_size(
             passive.context.close()
 
 
-def _rejected_unifikasi_probe_capture(browser, tmp_path, monkeypatch):
+@contextmanager
+def _held_probe_capture(fixture, frame, directory, *, family):
+    try:
+        directory.mkdir()
+        result, manifest, observed_forms = _run_masa_capture(
+            fixture, frame, directory, masa_api_first=family)
+        fixture.record['detail_url'] = frame
+        held = checkpoint_bodies(directory, manifest, fixture.record, SCOPE)
+        yield fixture.record, result, held, observed_forms
+    finally:
+        fixture.context.close()
+
+
+def _unifikasi_probe_capture(browser, tmp_path, monkeypatch, *, total, defect=None):
     pin_masa(monkeypatch)
-    fixture = _unifikasi_single_target_fixture(
-        browser, defect='probe-unsuccessful', total=25)
-    direct_dir = tmp_path / 'direct'
-    direct_dir.mkdir()
-    result, manifest, observed_forms = _run_masa_capture(
-        fixture, MASA_FRAME, direct_dir, masa_api_first='unifikasi')
-    fixture.record['detail_url'] = MASA_FRAME
-    held = checkpoint_bodies(direct_dir, manifest, fixture.record, SCOPE)
-    return fixture, result, held, observed_forms
+    fixture = _unifikasi_single_target_fixture(browser, defect=defect, total=total)
+    return _held_probe_capture(fixture, MASA_FRAME, tmp_path, family='unifikasi')
 
 
 def _packet_at_request(packets, endpoint, rows, first):
@@ -1437,18 +1351,6 @@ def _replace_probe_packets(packets, endpoint, *, body=None, **context_changes):
                 and request.get('Rows') == 100 and request.get('First') == 0):
             updated = {**item, 'context': {**item['context'], **context_changes}}
             replaced.append(_replace_packet_body(updated, body) if body is not None else updated)
-        else:
-            replaced.append(item)
-    return replaced
-
-
-def _replace_canonical_page(packets, endpoint, first, body):
-    replaced = []
-    for item in packets:
-        request = item['context'].get('request_json') or {}
-        if (item['context']['url'] == endpoint
-                and request.get('Rows') == 10 and request.get('First') == first):
-            replaced.append(_replace_packet_body(item, body))
         else:
             replaced.append(item)
     return replaced
@@ -1512,140 +1414,121 @@ def _pph21_probe_rejection_case():
     return record, bodies, forms, probe
 
 
+def _assert_rejected_probe_custody(record, result, held, observed_forms, *, endpoint):
+    assert result['capture_complete'] and result['detail_source']['used'] == 'json'
+    assert _packet_at_request(held, endpoint, 100, 0)['body'] == b'{"IsSuccessful": false}'
+    for packets in (held, list(reversed(held))):
+        replayed = adapt_masa_detail(
+            packets, record=record, scope=SCOPE, observed_forms=observed_forms)
+        assert replayed['eligible'] and replayed['sections'] == result['sections']
+    tampered = _replace_grid_request_body(
+        held, endpoint, 10, 10, b'{"IsSuccessful": false}')
+    refused = adapt_masa_detail(
+        tampered, record=record, scope=SCOPE, observed_forms=observed_forms)
+    assert not refused['eligible'] and 'failed_masa_grid_response' in refused['reason']
+
+
+def _assert_rejected_probe_identity(record, held, observed_forms, *, endpoint):
+    probe_request = _packet_at_request(held, endpoint, 100, 0)['context']['request_json']
+    wrong_type = _replace_probe_packets(
+        held, endpoint, request_json={**probe_request, 'SortOrder': True})
+    refused_type = adapt_masa_detail(
+        list(reversed(wrong_type)), record=record, scope=SCOPE, observed_forms=observed_forms)
+    assert not refused_type['eligible']
+    assert 'failed_masa_grid_response' in refused_type['reason']
+
+    late_sequence = max(item['context']['sequence'] for item in held) + 20
+    late = _replace_probe_packets(held, endpoint, sequence=late_sequence)
+    refused_late = adapt_masa_detail(
+        list(reversed(late)), record=record, scope=SCOPE, observed_forms=observed_forms)
+    assert not refused_late['eligible']
+    assert 'failed_masa_grid_response' in refused_late['reason']
+
+    duplicate_held, duplicate_forms = _duplicate_seed_packets(held, observed_forms, endpoint)
+    refused_duplicate = adapt_masa_detail(
+        list(reversed(duplicate_held)), record=record, scope=SCOPE, observed_forms=duplicate_forms)
+    assert not refused_duplicate['eligible']
+    assert 'failed_masa_grid_response' in refused_duplicate['reason']
+
+
+def _assert_extra_probe_totals(record, result, held, observed_forms, *, endpoint):
+    same_total = json.dumps(_grid_reply([], 25, index=1)).encode()
+    accepted = adapt_masa_detail(
+        list(reversed(_replace_probe_packets(held, endpoint, body=same_total))),
+        record=record, scope=SCOPE, observed_forms=observed_forms)
+    assert accepted['eligible'] and accepted['sections'] == result['sections']
+
+    changed_total = json.dumps(_grid_reply([], 26, index=1)).encode()
+    with pytest.raises(JsonSafetyError):
+        adapt_masa_detail(
+            list(reversed(_replace_probe_packets(held, endpoint, body=changed_total))),
+            record=record, scope=SCOPE, observed_forms=observed_forms)
+
+
+def _assert_adopted_probe_seed(record, result, held, observed_forms, *, endpoint, amount_field):
+    seed = _packet_at_request(held, endpoint, 10, 0)
+    assert json.loads(seed['body'])['Payload']['TotalRecords'] == 115
+    for packets in (held, list(reversed(held))):
+        replayed = adapt_masa_detail(
+            packets, record=record, scope=SCOPE, observed_forms=observed_forms)
+        assert replayed['eligible'] and replayed['sections'] == result['sections']
+
+    natural = [item for item in held if item is not seed]
+    natural_replay = adapt_masa_detail(
+        natural, record=record, scope=SCOPE, observed_forms=observed_forms)
+    assert natural_replay['eligible'] and natural_replay['sections'] == result['sections']
+
+    changed = json.loads(seed['body'])
+    changed['Payload']['TotalRecords'] = 116
+    changed_packets = _replace_grid_request_body(
+        held, endpoint, 10, 0, json.dumps(changed).encode())
+    for packets in (changed_packets, list(reversed(changed_packets))):
+        with pytest.raises(JsonSafetyError):
+            adapt_masa_detail(packets, record=record, scope=SCOPE, observed_forms=observed_forms)
+
+    typed = json.loads(seed['body'])
+    typed_row = typed['Payload']['Data'][0]
+    typed_row[amount_field] = str(typed_row[amount_field])
+    typed_packets = _replace_grid_request_body(
+        held, endpoint, 10, 0, json.dumps(typed).encode())
+    for packets in (typed_packets, list(reversed(typed_packets))):
+        refused = adapt_masa_detail(packets, record=record, scope=SCOPE, observed_forms=observed_forms)
+        assert not refused['eligible']
+        assert 'unbound_masa_source_response' in refused['reason']
+
+
+_UNIFIKASI_PROBE_ENDPOINT = ORIGIN + '/returnsheet/api/loadwtr/list-ii-sp-grid'
+_PPH21_PROBE_ENDPOINT = ORIGIN + '/returnsheet/api/loadarticle2126/l1a-grid'
+
+
 def test_unifikasi_rejected_probe_replay_custody_and_canonical_failure(
         browser, tmp_path, monkeypatch):
-    fixture, result, held, observed_forms = _rejected_unifikasi_probe_capture(
-        browser, tmp_path, monkeypatch)
-    endpoint = ORIGIN + '/returnsheet/api/loadwtr/list-ii-sp-grid'
-    try:
-        assert result['capture_complete'] and result['detail_source']['used'] == 'json'
-        assert _packet_at_request(held, endpoint, 100, 0)['body'] == b'{"IsSuccessful": false}'
-        for packets in (held, list(reversed(held))):
-            replayed = adapt_masa_detail(
-                packets, record=fixture.record, scope=SCOPE, observed_forms=observed_forms)
-            assert replayed['eligible'] and replayed['sections'] == result['sections']
-        tampered = _replace_canonical_page(
-            held, endpoint, 10, b'{"IsSuccessful": false}')
-        refused = adapt_masa_detail(
-            tampered, record=fixture.record, scope=SCOPE, observed_forms=observed_forms)
-        assert not refused['eligible'] and 'failed_masa_grid_response' in refused['reason']
-    finally:
-        fixture.context.close()
+    with _unifikasi_probe_capture(
+            browser, tmp_path / 'direct', monkeypatch, total=25,
+            defect='probe-unsuccessful') as capture:
+        _assert_rejected_probe_custody(*capture, endpoint=_UNIFIKASI_PROBE_ENDPOINT)
 
 
 def test_unifikasi_rejected_probe_replay_uses_chronology_and_query_identity(
         browser, tmp_path, monkeypatch):
-    fixture, _result, held, observed_forms = _rejected_unifikasi_probe_capture(
-        browser, tmp_path, monkeypatch)
-    endpoint = ORIGIN + '/returnsheet/api/loadwtr/list-ii-sp-grid'
-    try:
-        probe_request = _packet_at_request(
-            held, endpoint, 100, 0)['context']['request_json']
-        wrong_type = _replace_probe_packets(
-            held, endpoint, request_json={**probe_request, 'SortOrder': True})
-        refused_type = adapt_masa_detail(
-            list(reversed(wrong_type)), record=fixture.record,
-            scope=SCOPE, observed_forms=observed_forms)
-        assert not refused_type['eligible']
-        assert 'failed_masa_grid_response' in refused_type['reason']
-
-        late_sequence = max(item['context']['sequence'] for item in held) + 20
-        late = _replace_probe_packets(held, endpoint, sequence=late_sequence)
-        refused_late = adapt_masa_detail(
-            list(reversed(late)), record=fixture.record,
-            scope=SCOPE, observed_forms=observed_forms)
-        assert not refused_late['eligible']
-        assert 'failed_masa_grid_response' in refused_late['reason']
-
-        duplicate_held, duplicate_forms = _duplicate_seed_packets(
-            held, observed_forms, endpoint)
-        refused_duplicate = adapt_masa_detail(
-            list(reversed(duplicate_held)), record=fixture.record,
-            scope=SCOPE, observed_forms=duplicate_forms)
-        assert not refused_duplicate['eligible']
-        assert 'failed_masa_grid_response' in refused_duplicate['reason']
-    finally:
-        fixture.context.close()
+    with _unifikasi_probe_capture(
+            browser, tmp_path / 'direct', monkeypatch, total=25,
+            defect='probe-unsuccessful') as (record, _result, held, observed_forms):
+        _assert_rejected_probe_identity(record, held, observed_forms, endpoint=_UNIFIKASI_PROBE_ENDPOINT)
 
 
 def test_unifikasi_extra_probe_replay_total_validation_controls(
         browser, tmp_path, monkeypatch):
-    fixture, result, held, observed_forms = _rejected_unifikasi_probe_capture(
-        browser, tmp_path, monkeypatch)
-    endpoint = ORIGIN + '/returnsheet/api/loadwtr/list-ii-sp-grid'
-    try:
-        same_total = json.dumps({
-            'IsSuccessful': True,
-            'Payload': {'Data': [], 'TotalRecords': 25, 'Index': 1},
-        }).encode()
-        accepted = adapt_masa_detail(
-            list(reversed(_replace_probe_packets(held, endpoint, body=same_total))),
-            record=fixture.record, scope=SCOPE, observed_forms=observed_forms)
-        assert accepted['eligible'] and accepted['sections'] == result['sections']
-
-        changed_total = json.dumps({
-            'IsSuccessful': True,
-            'Payload': {'Data': [], 'TotalRecords': 26, 'Index': 1},
-        }).encode()
-        with pytest.raises(JsonSafetyError):
-            adapt_masa_detail(
-                list(reversed(_replace_probe_packets(held, endpoint, body=changed_total))),
-                record=fixture.record, scope=SCOPE, observed_forms=observed_forms)
-    finally:
-        fixture.context.close()
-
-
-def _adopted_unifikasi_rows100_capture(browser, tmp_path, monkeypatch):
-    pin_masa(monkeypatch)
-    fixture = _unifikasi_single_target_fixture(browser, total=115)
-    direct_dir = tmp_path / 'adopted'
-    direct_dir.mkdir()
-    result, manifest, observed_forms = _run_masa_capture(
-        fixture, MASA_FRAME, direct_dir, masa_api_first='unifikasi')
-    fixture.record['detail_url'] = MASA_FRAME
-    held = checkpoint_bodies(direct_dir, manifest, fixture.record, SCOPE)
-    return fixture, result, held, observed_forms
+    with _unifikasi_probe_capture(
+            browser, tmp_path / 'direct', monkeypatch, total=25,
+            defect='probe-unsuccessful') as capture:
+        _assert_extra_probe_totals(*capture, endpoint=_UNIFIKASI_PROBE_ENDPOINT)
 
 
 def test_unifikasi_adopted_probe_replay_reconciles_retained_seed(
         browser, tmp_path, monkeypatch):
-    fixture, result, held, observed_forms = _adopted_unifikasi_rows100_capture(
-        browser, tmp_path, monkeypatch)
-    endpoint = ORIGIN + '/returnsheet/api/loadwtr/list-ii-sp-grid'
-    try:
-        seed = _packet_at_request(held, endpoint, 10, 0)
-        assert json.loads(seed['body'])['Payload']['TotalRecords'] == 115
-        for packets in (held, list(reversed(held))):
-            replayed = adapt_masa_detail(
-                packets, record=fixture.record, scope=SCOPE, observed_forms=observed_forms)
-            assert replayed['eligible'] and replayed['sections'] == result['sections']
-
-        natural = [item for item in held if item is not seed]
-        natural_replay = adapt_masa_detail(
-            natural, record=fixture.record, scope=SCOPE, observed_forms=observed_forms)
-        assert natural_replay['eligible'] and natural_replay['sections'] == result['sections']
-
-        changed = json.loads(seed['body'])
-        changed['Payload']['TotalRecords'] = 116
-        changed_packets = _replace_grid_request_body(
-            held, endpoint, 10, 0, json.dumps(changed).encode())
-        for packets in (changed_packets, list(reversed(changed_packets))):
-            with pytest.raises(JsonSafetyError):
-                adapt_masa_detail(
-                    packets, record=fixture.record, scope=SCOPE, observed_forms=observed_forms)
-
-        typed = json.loads(seed['body'])
-        typed_row = typed['Payload']['Data'][0]
-        typed_row['TaxBase'] = str(typed_row['TaxBase'])
-        typed_packets = _replace_grid_request_body(
-            held, endpoint, 10, 0, json.dumps(typed).encode())
-        for packets in (typed_packets, list(reversed(typed_packets))):
-            refused = adapt_masa_detail(
-                packets, record=fixture.record, scope=SCOPE, observed_forms=observed_forms)
-            assert not refused['eligible']
-            assert 'unbound_masa_source_response' in refused['reason']
-    finally:
-        fixture.context.close()
+    with _unifikasi_probe_capture(browser, tmp_path / 'adopted', monkeypatch, total=115) as capture:
+        _assert_adopted_probe_seed(*capture, endpoint=_UNIFIKASI_PROBE_ENDPOINT, amount_field='TaxBase')
 
 
 def test_pph21_rejected_probe_replay_exempts_reviewed_endpoint(monkeypatch):
@@ -1785,153 +1668,73 @@ def test_pph21_direct_probe_rejection_falls_back_to_seed_size(
             passive.context.close()
 
 
-def _rejected_pph21_probe_capture(browser, tmp_path, monkeypatch):
+def _pph21_probe_capture(browser, tmp_path, monkeypatch, *, total, defect=None):
     pin_pph21(monkeypatch)
-    fixture = _pph21_single_target_fixture(
-        browser, defect='probe-unsuccessful', total=25)
-    direct_dir = tmp_path / 'direct'
-    direct_dir.mkdir()
-    result, manifest, observed_forms = _run_masa_capture(
-        fixture, PPH21_FRAME, direct_dir, masa_api_first='pph21')
-    fixture.record['detail_url'] = PPH21_FRAME
-    held = checkpoint_bodies(direct_dir, manifest, fixture.record, SCOPE)
-    return fixture, result, held, observed_forms
+    fixture = _pph21_single_target_fixture(browser, defect=defect, total=total)
+    return _held_probe_capture(fixture, PPH21_FRAME, tmp_path, family='pph21')
 
 
 def test_pph21_rejected_probe_replay_custody_and_canonical_failure(
         browser, tmp_path, monkeypatch):
-    fixture, result, held, observed_forms = _rejected_pph21_probe_capture(
-        browser, tmp_path, monkeypatch)
-    endpoint = ORIGIN + '/returnsheet/api/loadarticle2126/l1a-grid'
-    try:
-        assert result['capture_complete'] and result['detail_source']['used'] == 'json'
-        assert _packet_at_request(held, endpoint, 100, 0)['body'] == b'{"IsSuccessful": false}'
-        for packets in (held, list(reversed(held))):
-            replayed = adapt_masa_detail(
-                packets, record=fixture.record, scope=SCOPE, observed_forms=observed_forms)
-            assert replayed['eligible'] and replayed['sections'] == result['sections']
-        tampered = _replace_canonical_page(
-            held, endpoint, 10, b'{"IsSuccessful": false}')
-        refused = adapt_masa_detail(
-            tampered, record=fixture.record, scope=SCOPE, observed_forms=observed_forms)
-        assert not refused['eligible'] and 'failed_masa_grid_response' in refused['reason']
-    finally:
-        fixture.context.close()
+    with _pph21_probe_capture(
+            browser, tmp_path / 'direct', monkeypatch, total=25,
+            defect='probe-unsuccessful') as capture:
+        _assert_rejected_probe_custody(*capture, endpoint=_PPH21_PROBE_ENDPOINT)
 
 
 def test_pph21_rejected_probe_replay_uses_chronology_and_query_identity(
         browser, tmp_path, monkeypatch):
-    fixture, _result, held, observed_forms = _rejected_pph21_probe_capture(
-        browser, tmp_path, monkeypatch)
-    endpoint = ORIGIN + '/returnsheet/api/loadarticle2126/l1a-grid'
-    try:
-        probe_request = _packet_at_request(
-            held, endpoint, 100, 0)['context']['request_json']
-        wrong_type = _replace_probe_packets(
-            held, endpoint, request_json={**probe_request, 'SortOrder': True})
-        refused_type = adapt_masa_detail(
-            list(reversed(wrong_type)), record=fixture.record,
-            scope=SCOPE, observed_forms=observed_forms)
-        assert not refused_type['eligible']
-        assert 'failed_masa_grid_response' in refused_type['reason']
-
-        late_sequence = max(item['context']['sequence'] for item in held) + 20
-        late = _replace_probe_packets(held, endpoint, sequence=late_sequence)
-        refused_late = adapt_masa_detail(
-            list(reversed(late)), record=fixture.record,
-            scope=SCOPE, observed_forms=observed_forms)
-        assert not refused_late['eligible']
-        assert 'failed_masa_grid_response' in refused_late['reason']
-
-        duplicate_held, duplicate_forms = _duplicate_seed_packets(
-            held, observed_forms, endpoint)
-        refused_duplicate = adapt_masa_detail(
-            list(reversed(duplicate_held)), record=fixture.record,
-            scope=SCOPE, observed_forms=duplicate_forms)
-        assert not refused_duplicate['eligible']
-        assert 'failed_masa_grid_response' in refused_duplicate['reason']
-    finally:
-        fixture.context.close()
+    with _pph21_probe_capture(
+            browser, tmp_path / 'direct', monkeypatch, total=25,
+            defect='probe-unsuccessful') as (record, _result, held, observed_forms):
+        _assert_rejected_probe_identity(record, held, observed_forms, endpoint=_PPH21_PROBE_ENDPOINT)
 
 
 def test_pph21_extra_probe_replay_total_validation_controls(
         browser, tmp_path, monkeypatch):
-    fixture, result, held, observed_forms = _rejected_pph21_probe_capture(
-        browser, tmp_path, monkeypatch)
-    endpoint = ORIGIN + '/returnsheet/api/loadarticle2126/l1a-grid'
-    try:
-        same_total = json.dumps({
-            'IsSuccessful': True,
-            'Payload': {'Data': [], 'TotalRecords': 25, 'Index': 1},
-        }).encode()
-        accepted = adapt_masa_detail(
-            list(reversed(_replace_probe_packets(held, endpoint, body=same_total))),
-            record=fixture.record, scope=SCOPE, observed_forms=observed_forms)
-        assert accepted['eligible'] and accepted['sections'] == result['sections']
-
-        changed_total = json.dumps({
-            'IsSuccessful': True,
-            'Payload': {'Data': [], 'TotalRecords': 26, 'Index': 1},
-        }).encode()
-        with pytest.raises(JsonSafetyError):
-            adapt_masa_detail(
-                list(reversed(_replace_probe_packets(held, endpoint, body=changed_total))),
-                record=fixture.record, scope=SCOPE, observed_forms=observed_forms)
-    finally:
-        fixture.context.close()
-
-
-def _adopted_pph21_rows100_capture(browser, tmp_path, monkeypatch):
-    pin_pph21(monkeypatch)
-    fixture = _pph21_single_target_fixture(browser, total=115)
-    direct_dir = tmp_path / 'adopted'
-    direct_dir.mkdir()
-    result, manifest, observed_forms = _run_masa_capture(
-        fixture, PPH21_FRAME, direct_dir, masa_api_first='pph21')
-    fixture.record['detail_url'] = PPH21_FRAME
-    held = checkpoint_bodies(direct_dir, manifest, fixture.record, SCOPE)
-    return fixture, result, held, observed_forms
+    with _pph21_probe_capture(
+            browser, tmp_path / 'direct', monkeypatch, total=25,
+            defect='probe-unsuccessful') as capture:
+        _assert_extra_probe_totals(*capture, endpoint=_PPH21_PROBE_ENDPOINT)
 
 
 def test_pph21_adopted_probe_replay_reconciles_retained_seed(
         browser, tmp_path, monkeypatch):
-    fixture, result, held, observed_forms = _adopted_pph21_rows100_capture(
-        browser, tmp_path, monkeypatch)
-    endpoint = ORIGIN + '/returnsheet/api/loadarticle2126/l1a-grid'
+    with _pph21_probe_capture(browser, tmp_path / 'adopted', monkeypatch, total=115) as capture:
+        _assert_adopted_probe_seed(*capture, endpoint=_PPH21_PROBE_ENDPOINT, amount_field='GrossIncome')
+
+
+def _assert_fatal_probe(fixture, directory, *, frame, family, observe, grid):
     try:
-        seed = _packet_at_request(held, endpoint, 10, 0)
-        assert json.loads(seed['body'])['Payload']['TotalRecords'] == 115
-        for packets in (held, list(reversed(held))):
-            replayed = adapt_masa_detail(
-                packets, record=fixture.record, scope=SCOPE, observed_forms=observed_forms)
-            assert replayed['eligible'] and replayed['sections'] == result['sections']
-
-        natural = [item for item in held if item is not seed]
-        natural_replay = adapt_masa_detail(
-            natural, record=fixture.record, scope=SCOPE, observed_forms=observed_forms)
-        assert natural_replay['eligible'] and natural_replay['sections'] == result['sections']
-
-        changed = json.loads(seed['body'])
-        changed['Payload']['TotalRecords'] = 116
-        changed_packets = _replace_grid_request_body(
-            held, endpoint, 10, 0, json.dumps(changed).encode())
-        for packets in (changed_packets, list(reversed(changed_packets))):
+        fixture.page.goto(fixture.record['list_url'])
+        with DetailJsonCapture(fixture.context, fixture.page, fixture.record, SCOPE, directory,
+                               masa_api_first=family) as capture:
+            fixture.page.goto(frame)
+            prepare_token(fixture.page)
+            capture.bind_detail_page(fixture.page)
+            fixture.page.wait_for_function('window.primaryDone===true', timeout=5000)
             with pytest.raises(JsonSafetyError):
-                adapt_masa_detail(
-                    packets, record=fixture.record, scope=SCOPE, observed_forms=observed_forms)
-
-        typed = json.loads(seed['body'])
-        typed_row = typed['Payload']['Data'][0]
-        typed_row['GrossIncome'] = str(typed_row['GrossIncome'])
-        typed_packets = _replace_grid_request_body(
-            held, endpoint, 10, 0, json.dumps(typed).encode())
-        for packets in (typed_packets, list(reversed(typed_packets))):
-            refused = adapt_masa_detail(
-                packets, record=fixture.record, scope=SCOPE, observed_forms=observed_forms)
-            assert not refused['eligible']
-            assert 'unbound_masa_source_response' in refused['reason']
+                observe(fixture.page, fixture.record, SCOPE, capture, max_pages=50)
+            assert fixture.page.evaluate('window.turnClicks') == 0
+            assert fixture.direct == [(grid, 0)]
     finally:
         fixture.context.close()
+
+
+def _assert_fatal_pph21_probe(browser, tmp_path, monkeypatch, defect):
+    pin_pph21(monkeypatch)
+    fixture = _pph21_single_target_fixture(browser, defect=defect, total=25)
+    _assert_fatal_probe(
+        fixture, tmp_path, frame=PPH21_FRAME, family='pph21',
+        observe=pph21_observer.observe_pph21_forms, grid='l1a')
+
+
+def _assert_fatal_unifikasi_probe(browser, tmp_path, monkeypatch, defect):
+    pin_masa(monkeypatch)
+    fixture = _unifikasi_single_target_fixture(browser, defect=defect, total=25)
+    _assert_fatal_probe(
+        fixture, tmp_path, frame=MASA_FRAME, family='unifikasi',
+        observe=masa_observer.observe_masa_forms, grid='list-ii-sp')
 
 
 @pytest.mark.parametrize('defect', [
@@ -1940,45 +1743,13 @@ def test_pph21_adopted_probe_replay_reconciles_retained_seed(
 ])
 def test_pph21_unsuccessful_probe_changed_total_is_fatal(
         browser, tmp_path, monkeypatch, defect):
-    pin_pph21(monkeypatch)
-    fixture = _pph21_single_target_fixture(browser, defect=defect, total=25)
-    try:
-        fixture.page.goto(fixture.record['list_url'])
-        with DetailJsonCapture(fixture.context, fixture.page, fixture.record, SCOPE, tmp_path,
-                               masa_api_first='pph21') as capture:
-            fixture.page.goto(PPH21_FRAME)
-            prepare_token(fixture.page)
-            capture.bind_detail_page(fixture.page)
-            fixture.page.wait_for_function('window.primaryDone===true', timeout=5000)
-            with pytest.raises(JsonSafetyError):
-                pph21_observer.observe_pph21_forms(
-                    fixture.page, fixture.record, SCOPE, capture, max_pages=50)
-            assert fixture.page.evaluate('window.turnClicks') == 0
-            assert fixture.direct == [('l1a', 0)]
-    finally:
-        fixture.context.close()
+    _assert_fatal_pph21_probe(browser, tmp_path, monkeypatch, defect)
 
 
 @pytest.mark.parametrize('defect', ['auth', 'probe-changed-total-bad-shape'])
 def test_pph21_probe_auth_and_changed_total_with_bad_shape_are_fatal(
         browser, tmp_path, monkeypatch, defect):
-    pin_pph21(monkeypatch)
-    fixture = _pph21_single_target_fixture(browser, defect=defect, total=25)
-    try:
-        fixture.page.goto(fixture.record['list_url'])
-        with DetailJsonCapture(fixture.context, fixture.page, fixture.record, SCOPE, tmp_path,
-                               masa_api_first='pph21') as capture:
-            fixture.page.goto(PPH21_FRAME)
-            prepare_token(fixture.page)
-            capture.bind_detail_page(fixture.page)
-            fixture.page.wait_for_function('window.primaryDone===true', timeout=5000)
-            with pytest.raises(JsonSafetyError):
-                pph21_observer.observe_pph21_forms(
-                    fixture.page, fixture.record, SCOPE, capture, max_pages=50)
-            assert fixture.page.evaluate('window.turnClicks') == 0
-            assert fixture.direct == [('l1a', 0)]
-    finally:
-        fixture.context.close()
+    _assert_fatal_pph21_probe(browser, tmp_path, monkeypatch, defect)
 
 
 @pytest.mark.parametrize('defect', [
@@ -1987,45 +1758,13 @@ def test_pph21_probe_auth_and_changed_total_with_bad_shape_are_fatal(
 ])
 def test_unifikasi_unsuccessful_probe_changed_total_is_fatal(
         browser, tmp_path, monkeypatch, defect):
-    pin_masa(monkeypatch)
-    fixture = _unifikasi_single_target_fixture(browser, defect=defect, total=25)
-    try:
-        fixture.page.goto(fixture.record['list_url'])
-        with DetailJsonCapture(fixture.context, fixture.page, fixture.record, SCOPE, tmp_path,
-                               masa_api_first='unifikasi') as capture:
-            fixture.page.goto(MASA_FRAME)
-            prepare_token(fixture.page)
-            capture.bind_detail_page(fixture.page)
-            fixture.page.wait_for_function('window.primaryDone===true', timeout=5000)
-            with pytest.raises(JsonSafetyError):
-                masa_observer.observe_masa_forms(
-                    fixture.page, fixture.record, SCOPE, capture, max_pages=50)
-            assert fixture.page.evaluate('window.turnClicks') == 0
-            assert fixture.direct == [('list-ii-sp', 0)]
-    finally:
-        fixture.context.close()
+    _assert_fatal_unifikasi_probe(browser, tmp_path, monkeypatch, defect)
 
 
 @pytest.mark.parametrize('defect', ['auth', 'probe-changed-total-bad-shape'])
 def test_unifikasi_probe_auth_and_changed_total_with_bad_shape_are_fatal(
         browser, tmp_path, monkeypatch, defect):
-    pin_masa(monkeypatch)
-    fixture = _unifikasi_single_target_fixture(browser, defect=defect, total=25)
-    try:
-        fixture.page.goto(fixture.record['list_url'])
-        with DetailJsonCapture(fixture.context, fixture.page, fixture.record, SCOPE, tmp_path,
-                               masa_api_first='unifikasi') as capture:
-            fixture.page.goto(MASA_FRAME)
-            prepare_token(fixture.page)
-            capture.bind_detail_page(fixture.page)
-            fixture.page.wait_for_function('window.primaryDone===true', timeout=5000)
-            with pytest.raises(JsonSafetyError):
-                masa_observer.observe_masa_forms(
-                    fixture.page, fixture.record, SCOPE, capture, max_pages=50)
-            assert fixture.page.evaluate('window.turnClicks') == 0
-            assert fixture.direct == [('list-ii-sp', 0)]
-    finally:
-        fixture.context.close()
+    _assert_fatal_unifikasi_probe(browser, tmp_path, monkeypatch, defect)
 
 
 def test_unifikasi_failed_seed_reacquired_by_tab_reentry(browser, tmp_path, monkeypatch):
