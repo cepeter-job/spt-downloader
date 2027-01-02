@@ -2787,7 +2787,7 @@ def test_masa_single_guard_evaluates_in_real_browser(browser):
 
 def test_masa_requests_or_acquire_dispatches_only_when_absent():
     """Pending/incomplete natural request refuses; absent endpoint dispatches once."""
-    from coretax_masa_observer import (_MasaBindingUnavailable, _MasaRequestAbsent,
+    from coretax_masa_observer import (_MasaBindingUnavailable,
                                        _requests_or_acquire)
     calls = []
     record = {'record_id': RECORD}
@@ -2894,7 +2894,6 @@ def test_acquire_masa_single_protocol_refusals_and_original_byte_gate(tmp_path, 
                 assert counters == {'dispatch': 1, 'guard': 1}
             if defect == 'auth-401':
                 assert fake._reasons == ['authorization-rejected']
-        list(log)
 
 
 @pytest.mark.parametrize('defect', [

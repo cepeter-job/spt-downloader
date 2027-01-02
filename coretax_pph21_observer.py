@@ -8,7 +8,7 @@ from coretax_observer_gate import record_gate
 from coretax_build_pins import resolve_role_url
 from coretax_corporate import _BUILD_HASH, _tabs, _turn_grid, _native_panel, _auto_refresh_build_pins
 from coretax_pph21_json_bindings import BRANCH_SUMMARY_NAME, BRANCH_SUMMARY_ENDPOINT, BRANCH_SUMMARY_HEADERS
-from coretax_masa_observer import (TABLE, _PPN_MAIN_BUILD_HASH, _observations, _pages, _requests,
+from coretax_masa_observer import (TABLE, _PPN_MAIN_BUILD_HASH, _observations, _pages,
                                    _acquire_or_reacquire, _requests_or_acquire, _MasaBindingUnavailable,
                                    _failure_gate, _masa_ignored_sequences,
                                    _reference_order_build,
