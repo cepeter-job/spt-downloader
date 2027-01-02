@@ -170,7 +170,6 @@ class _WorkspaceLayout:
     def _build_layout(self):
         shell = QWidget()
         shell.setObjectName('workspaceShell')
-        shell.setStyleSheet(_LAYOUT_STYLE)
         outer = QVBoxLayout(shell)
         outer.setContentsMargins(16, 12, 16, 12)
         outer.setSpacing(12)
@@ -180,7 +179,6 @@ class _WorkspaceLayout:
         self.scroll.setObjectName('workspaceScroll')
         self.scroll.setWidgetResizable(True)
         self.scroll.setFrameShape(QFrame.Shape.NoFrame)
-        self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         body = QWidget()
         body.setObjectName('workspaceBody')
         body_layout = QVBoxLayout(body)
@@ -196,6 +194,7 @@ class _WorkspaceLayout:
         outer.addWidget(self.scroll, 1)
         self._build_dock(outer)
         self.setCentralWidget(shell)
+        self._apply_workspace_styles()
 
     def _build_scope(self, body):
         panel = _panel('scope')
@@ -262,6 +261,12 @@ class _WorkspaceLayout:
         if self._compact_layout:
             style += _COMPACT_STYLE
         self.centralWidget().setStyleSheet(style)
+        editors = self._editor_layout
+        columns = range(editors.count())
+        widths = [editors.itemAt(column).widget().sizeHint().width() for column in columns]
+        width = max(widths, default=0)
+        for column in columns:
+            editors.setColumnMinimumWidth(column, width)
 
     def _reflow(self, width, height):
         self.columns.setDirection(QBoxLayout.Direction.LeftToRight if width >= _WIDE_WIDTH
@@ -363,18 +368,16 @@ class _WorkspaceTools:
             cards.setColumnStretch(2, 1)
             layout.addLayout(cards)
         self.editor_buttons = {}
-        editors = QGridLayout()
-        editor_rows = [row for row in EDITORS if row[0] in self.actions]
-        editor_columns = min(3, len(editor_rows)) or 1
+        editors = self._editor_layout = QGridLayout()
+        editor_rows = [(key, caption) for key, caption in EDITORS if key in self.actions]
         editors.setSpacing(6)
-        for index, (key, caption) in enumerate(editor_rows):
+        for column, (key, caption) in enumerate(editor_rows):
             button = action_button(caption, self.actions[key])
+            button.setProperty('role', 'editorAction')
             if key in ('kkp', 'audit_program'):
-                button.setProperty('role', 'generator')
                 button.setAccessibleDescription(copy_text(f'{caption}.help'))
             self.editor_buttons[key] = button
-            row, column = divmod(index, editor_columns)
-            editors.addWidget(button, row, column)
+            editors.addWidget(button, 0, column)
             editors.setColumnStretch(column, 1)
         if self.editor_buttons:
             layout.addLayout(editors)
@@ -585,7 +588,9 @@ class WorkspaceWindow(_WorkspaceLayout, _WorkspaceTools, QMainWindow):
             and statuses.get('faktur') == 'complete')
         if 'consolidation' in self.tool_buttons:
             consolidation_tooltip = self._consolidation_tooltip(statuses)
-            self.tool_buttons['consolidation'].setToolTip(consolidation_tooltip)
+            button = self.tool_buttons['consolidation']
+            button.setToolTip(consolidation_tooltip)
+            button.setAccessibleDescription(consolidation_tooltip)
             self.badges['consolidation'].setToolTip(consolidation_tooltip)
         self.output_path.setText(str(folder) if folder is not None else copy_text('workspace.outputs_unverified'))
         self.result_receipts.clear()

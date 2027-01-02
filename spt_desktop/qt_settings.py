@@ -5,7 +5,7 @@ from datetime import datetime
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QDialog, QFileDialog, QFormLayout, QHBoxLayout, QLineEdit,
-    QMessageBox, QSpinBox, QTabWidget, QVBoxLayout, QWidget,
+    QMessageBox, QSizePolicy, QSpinBox, QTabWidget, QVBoxLayout, QWidget,
 )
 
 from . import diagnostics
@@ -28,6 +28,11 @@ _STORAGE_FIELDS = (
     ('failed', 'gagal.dibatalkan'), ('protected', 'protected.auto.clean'),
     ('retained', 'retained'), ('oversized', 'oversized'), ('size', 'ruang.data.privat'),
 )
+_PREFERENCES_COMBO_STYLE = """
+QComboBox { combobox-popup: 0; }
+QComboBox QListView { padding: 0; }
+QComboBox QListView::item { min-height: 0; padding: 4px 8px; }
+"""
 
 
 def _mib(size):
@@ -69,6 +74,7 @@ class _SettingsLayout:
         outer = QVBoxLayout(self)
         self.tabs = QTabWidget()
         self.preferences_page = QWidget()
+        self.preferences_page.setStyleSheet(_PREFERENCES_COMBO_STYLE)
         self.tabs.addTab(self.preferences_page, self.windowTitle())
         outer.addWidget(self.tabs)
         layout = QVBoxLayout(self.preferences_page)
@@ -87,6 +93,8 @@ class _SettingsLayout:
             self.detail_source.addItem(label, name)
         self.detail_source.setCurrentIndex(self.detail_source.findData(preferences['detail_source']))
         self.theme = QComboBox()
+        self.theme.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+        self.theme.setMaxVisibleItems(8)
         theme_labels = {
             'light': copy_text('settings.theme.light'),
             'dark': copy_text('settings.theme.dark'),

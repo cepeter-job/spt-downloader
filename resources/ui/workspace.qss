@@ -45,14 +45,7 @@ QWidget#workspaceShell QPushButton[role="consolidation"] {
 }
 QWidget#workspaceShell QPushButton[role="consolidation"]:hover { background: #114c36; }
 QWidget#workspaceShell QPushButton[role="consolidation"]:pressed { background: #0e3b2a; }
-QWidget#workspaceShell QPushButton[role="generator"] {
-    text-align: left; font-weight: bold; border-radius: 8px;
-    min-height: 20px; padding: 7px 10px;
-}
-QWidget#workspaceShell QPushButton:focus, QWidget#workspaceShell QComboBox:focus {
-    border: 2px solid #043f78; padding: 4px 8px;
-}
-QWidget#workspaceShell QPushButton[role="generator"]:focus { padding: 9px 11px; }
+QWidget#workspaceShell QPushButton[role="editorAction"] { font-weight: bold; }
 QWidget#workspaceShell QPushButton[role="consolidation"]:disabled {
     background: #fbe9e8; color: #8b272c; border-color: #b25a61;
 }
@@ -75,6 +68,9 @@ QWidget#workspaceShell QPushButton[resumeState="blocked"] {
 QWidget#workspaceShell QPushButton[auditState="blocked"]:disabled,
 QWidget#workspaceShell QPushButton[resumeState="blocked"]:disabled {
     background: #a8545b; color: #ffffff; border-color: #a8545b;
+}
+QWidget#workspaceShell QPushButton:focus, QWidget#workspaceShell QComboBox:focus {
+    border: 2px solid #043f78; padding: 4px 8px;
 }
 QWidget#workspaceShell QLabel[role="resultStatus"] {
     background: #eef2f7; color: #273b53; border: 1px solid #d1dae7;

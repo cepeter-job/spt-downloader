@@ -1316,6 +1316,11 @@ def test_layout_b_reflows_and_keeps_stop_visible(qt):
         if artifact:
             compact = path.with_stem(path.stem + '-compact')
             assert window.grab().save(str(compact), 'PNG')
+        window.scroll.widget().setMinimumWidth(window.width() + 100)
+        qt.processEvents()
+        overflow = window.scroll.horizontalScrollBar()
+        assert overflow.isVisible() and overflow.maximum() > 0
+        window.scroll.widget().setMinimumWidth(0)
         window.resize(960, 700)
         qt.processEvents()
         assert window.centralWidget().styleSheet() == wide_style
@@ -1345,6 +1350,8 @@ def test_qt_workspace_flow_arrows_turn_green_when_step_done(qt):
         statuses = {'spt': 'receipt', 'mpn': 'partial', 'faktur': 'missing',
                     'kkp_ews': 'missing'}
         window.set_results(folder, statuses, generation=window.results_generation)
+        button = window.tool_buttons['consolidation']
+        assert button.accessibleDescription() == button.toolTip() == 'Belum siap'
         assert [arrow.property('flowState') for arrow in window.flow_arrows.values()] == [
             'done', '', '', '', '']
         statuses = {**statuses, 'mpn': 'complete'}
@@ -1359,6 +1366,7 @@ def test_qt_workspace_flow_arrows_turn_green_when_step_done(qt):
                     'consolidation': 'a' * 64, 'blockers': []}
         window.set_results(folder, statuses, generation=window.results_generation)
         assert window.tool_buttons['consolidation'].isEnabled()
+        assert button.accessibleDescription() == button.toolTip() == 'Siap dibuat'
         assert [arrow.property('flowState') for arrow in window.flow_arrows.values()] == [
             'done', 'done', 'done', '', '']
         window.invalidate_results()
@@ -1448,6 +1456,11 @@ def test_layout_b_reflows_at_startup_without_scrolling(qt, tmp_path, monkeypatch
         assert work_area.contains(window.frameGeometry())
         assert window.windowFlags() & Qt.WindowType.WindowMaximizeButtonHint
         viewport = window.scroll.viewport()
+        editor_row = [window.editor_buttons[key] for key in ('kkp', 'audit_program', 'resume')]
+        widths = [button.width() for button in editor_row]
+        assert max(widths) - min(widths) <= 1
+        assert len({button.height() for button in editor_row}) == 1
+        assert all(button.width() >= button.minimumSizeHint().width() for button in editor_row)
         actions = (*window.tool_buttons.values(), *window.editor_buttons.values(),
                    window.open_button, window.copy_path)
         for button in actions:
@@ -1558,6 +1571,49 @@ def test_qt_settings_saves_preferences_without_storing_password(qt, tmp_path, mo
         assert dialog.password.text() == ''
     finally:
         window.close()
+
+
+@pytest.mark.parametrize('theme', ['light', 'dark'])
+def test_qt_settings_theme_field_and_popup_stay_compact(qt, tmp_path, monkeypatch, theme):
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QStyleFactory
+
+    from spt_desktop import qt_settings
+    from spt_desktop.desktop_preferences import save_preferences
+    from spt_desktop.qt_app import QtWorkspaceApp
+    from spt_desktop.ui_style import apply_theme
+
+    monkeypatch.setattr(qt_settings, 'read_appportal_username', lambda: None)
+    monkeypatch.setattr(qt_settings, 'load_themes', lambda: [f'theme-{i:02}' for i in range(10)])
+    previous_style = _current_style_key()
+    previous_stylesheet, previous_palette = qt.styleSheet(), qt.palette()
+    save_preferences(tmp_path, {'theme': theme})
+    apply_theme(qt, theme)
+    window = QtWorkspaceApp(tmp_path, automatic_updates=False)
+    try:
+        window.show()
+        window.settings_button.click()
+        dialog = window._tool_dialog
+        selector = dialog.theme
+        selector.showPopup()
+        qt.processEvents()
+        assert selector.width() < dialog.preferences_page.width() // 2
+        view = selector.view()
+        assert view.isVisible()
+        row_height = view.visualRect(view.currentIndex()).height()
+        assert 0 < row_height <= view.fontMetrics().height() + 12
+        assert view.verticalScrollBar().maximum() > 0
+        QTest.keyClick(view, Qt.Key.Key_Escape)
+        assert not view.isVisible()
+        assert selector.currentData() == theme
+    finally:
+        if window._tool_dialog is not None:
+            window._tool_dialog.reject()
+        window.close()
+        qt.setStyleSheet(previous_stylesheet)
+        qt.setStyle(QStyleFactory.create(previous_style))
+        qt.setPalette(previous_palette)
 
 
 @pytest.mark.parametrize('custom', [False, True], ids=['built-in', 'drop-in-qss'])
@@ -3152,7 +3208,7 @@ def test_workspace_qss_generic_controls_keep_only_geometry_overrides():
     for kept in (
             'QPushButton[role="download"]',
             'QPushButton[role="consolidation"]',
-            'QPushButton[role="generator"]',
+            'QPushButton[role="editorAction"]',
             'auditState="eligible"',
             'auditState="blocked"',
             'resumeState="eligible"',
