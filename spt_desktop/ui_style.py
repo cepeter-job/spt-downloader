@@ -13,7 +13,6 @@ DEFAULT_THEME = 'light'
 _THEME_FILES = {'light': 'light_blue.xml', 'dark': 'dark_blue.xml'}
 _UI_DIRECTORY = Path(__file__).resolve().parents[1] / 'resources' / 'ui'
 _THEME_DIRECTORY = _UI_DIRECTORY / 'themes'
-_BASE_HEADER = re.compile(r'\s*/\*\s*base\s*:\s*([^*]*)\*/', re.IGNORECASE)
 _ICON_PARENT: Path | None = None
 
 
@@ -29,6 +28,38 @@ def load_workspace_styles(directory: Path = _UI_DIRECTORY) -> tuple[str, str]:
     )
 
 
+def _skip_header_whitespace(stylesheet: str, position: int) -> int:
+    while position < len(stylesheet) and stylesheet[position].isspace():
+        position += 1
+    return position
+
+
+def _read_base_header(stylesheet: str) -> tuple[str, int] | None:
+    """Parse the leading base header and return its normalized value and end."""
+    position = _skip_header_whitespace(stylesheet, 0)
+    if not stylesheet.startswith('/*', position):
+        return None
+    position += 2
+
+    position = _skip_header_whitespace(stylesheet, position)
+    if stylesheet[position:position + 4].lower() != 'base':
+        return None
+    position += 4
+
+    position = _skip_header_whitespace(stylesheet, position)
+    if not stylesheet.startswith(':', position):
+        return None
+    position += 1
+
+    value_start = _skip_header_whitespace(stylesheet, position)
+    closing_star = stylesheet.find('*', value_start)
+    if closing_star < 0 or not stylesheet.startswith('/', closing_star + 1):
+        return None
+
+    base = stylesheet[value_start:closing_star].strip().lower()
+    return base, closing_star + 2
+
+
 def discover_themes(directory: Path) -> dict[str, tuple[str, str]]:
     """Read developer QSS files as stable IDs mapped to (base, stylesheet)."""
     themes = {}
@@ -36,12 +67,12 @@ def discover_themes(directory: Path) -> dict[str, tuple[str, str]]:
         if not re.fullmatch(r'[a-z0-9]+(?:-[a-z0-9]+)*\.qss', path.name):
             raise ValueError(f'{path.name}: invalid theme filename; use lowercase words separated by hyphens')
         stylesheet = path.read_text(encoding='utf-8-sig')
-        header = _BASE_HEADER.match(stylesheet)
-        base = header[1].strip().lower() if header else DEFAULT_THEME
+        header = _read_base_header(stylesheet)
+        base = header[0] if header else DEFAULT_THEME
         if base not in _THEME_FILES:
             raise ValueError(f'{path.name}: base must be light or dark')
         if header:
-            stylesheet = stylesheet[header.end():]
+            stylesheet = stylesheet[header[1]:]
         themes[path.stem] = base, stylesheet.strip()
     for base in _THEME_FILES:
         if themes.get(base, (None, ''))[0] != base:
