@@ -2,10 +2,10 @@
 
 from datetime import datetime
 
-from PySide6.QtCore import QSize, Qt, QTimer
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QDialog, QFileDialog, QFormLayout, QHBoxLayout, QLineEdit,
-    QMessageBox, QSizePolicy, QSpinBox, QStyledItemDelegate, QTabWidget, QVBoxLayout, QWidget,
+    QMessageBox, QSpinBox, QTabWidget, QVBoxLayout, QWidget,
 )
 
 from . import diagnostics
@@ -18,7 +18,7 @@ from .job_maintenance import delete_incomplete_jobs, inspect_job_storage
 from .job_pruning import preview_published_jobs, prune_published_jobs
 from .paths import StorageFolderError, downloads_folder, validate_storage_folder
 from .qt_interactions import RowPickerDialog
-from .qt_workspace import action_button, plain_label
+from .qt_workspace import action_button, compact_combo, plain_label
 from .ui_copy import copy_text, format_text
 from .ui_style import build_theme_stylesheet, load_themes
 
@@ -30,21 +30,8 @@ _STORAGE_FIELDS = (
 )
 
 
-class _SettingsChoiceDelegate(QStyledItemDelegate):
-    def sizeHint(self, option, index):
-        metrics = option.fontMetrics
-        return QSize(metrics.horizontalAdvance(index.data() or '') + 12, metrics.height() + 8)
-
-
 def _settings_combo():
-    combo = QComboBox()
-    # Fusion's menu popup ignores maxVisibleItems. Use the scrolling list
-    # and measure its text rows without qt-material's item geometry.
-    combo.setStyleSheet('QComboBox { combobox-popup: 0; }')
-    view = combo.view()
-    view.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
-    combo.setItemDelegate(_SettingsChoiceDelegate(view))
-    return combo
+    return compact_combo(QComboBox())
 
 
 def _mib(size):
@@ -104,8 +91,6 @@ class _SettingsLayout:
             self.detail_source.addItem(label, name)
         self.detail_source.setCurrentIndex(self.detail_source.findData(preferences['detail_source']))
         self.theme = _settings_combo()
-        self.theme.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
-        self.theme.setMaxVisibleItems(8)
         theme_labels = {
             'light': copy_text('settings.theme.light'),
             'dark': copy_text('settings.theme.dark'),
@@ -115,6 +100,8 @@ class _SettingsLayout:
         for theme, label in theme_labels.items():
             self.theme.addItem(label, theme)
         self.theme.setCurrentIndex(self.theme.findData(preferences['theme']))
+        self._applied_theme = preferences['theme']
+        self.theme.currentIndexChanged.connect(self._theme_selected)
         self.keep_jobs = QSpinBox()
         self.keep_jobs.setRange(0, 100)
         self.keep_jobs.setValue(preferences['keep_jobs'])
@@ -419,6 +406,21 @@ class SettingsDialog(_SettingsLayout, _StorageMaintenance, QDialog):
             storage_folder=self.storage, theme=self.theme.currentData(),
         )
 
+    def _theme_selected(self):
+        theme = self.theme.currentData()
+        if theme == self._applied_theme:
+            return
+        application = QApplication.instance()
+        try:
+            stylesheet = build_theme_stylesheet(application, theme)
+        except (OSError, KeyError, ValueError) as error:
+            self._save_failed(error)
+            return
+        application.setStyleSheet(stylesheet)
+        self._applied_theme = theme
+        self.status.setText(copy_text('settings.status.tema.diterapkan.simpan.untuk.menyimpan'))
+        self.apply_preferences(dict(self.preferences, theme=theme))
+
     def _save(self):
         if self.maintenance_busy:
             return False
@@ -463,17 +465,11 @@ class SettingsDialog(_SettingsLayout, _StorageMaintenance, QDialog):
         self.status.setText(text)
 
     def _save_preferences(self, preferences):
-        application = QApplication.instance()
-        stylesheet = None
         try:
-            if preferences['theme'] != self.preferences['theme']:
-                stylesheet = build_theme_stylesheet(application, preferences['theme'])
             save_preferences(self.workspace, preferences)
         except OSError as error:
             self._save_failed(error)
             return False
-        if stylesheet is not None:
-            application.setStyleSheet(stylesheet)
         self.preferences = preferences
         self.pending_vault_change = None
         self.apply_preferences(preferences)
@@ -528,7 +524,11 @@ class SettingsDialog(_SettingsLayout, _StorageMaintenance, QDialog):
         self.reject()
 
     def _dirty(self):
-        return (bool(self.password.text()) or self._selected() != self.preferences
+        selected = self._selected()
+        # Theme applies immediately and is persisted by Simpan; a changed
+        # theme is not a pending edit.
+        selected['theme'] = self.preferences['theme']
+        return (bool(self.password.text()) or selected != self.preferences
                 or self.appportal.text() != self.appportal_account or bool(self.pending_vault_change))
 
     def reject(self):

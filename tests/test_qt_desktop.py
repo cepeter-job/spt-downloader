@@ -1629,7 +1629,7 @@ def test_qt_settings_theme_field_and_popup_stay_compact(qt, tmp_path, monkeypatc
         dialog = window._tool_dialog
         selector = dialog.theme
         qt.processEvents()
-        assert selector.width() < dialog.preferences_page.width() // 2
+        assert selector.width() == dialog.browser.width() == dialog.detail_source.width()
         view = selector.view()
         assert selector.isVisible()
         QTest.keyClick(selector, Qt.Key.Key_F4)
@@ -1654,8 +1654,41 @@ def test_qt_settings_theme_field_and_popup_stay_compact(qt, tmp_path, monkeypatc
         qt.setPalette(previous_palette)
 
 
+def test_case_picker_popup_stays_compact(qt):
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+
+    from spt_desktop.qt_workspace import WorkspaceWindow
+
+    window = WorkspaceWindow({'cases': lambda: None, 'spt': lambda: None}, lambda *_: None)
+    try:
+        window.show()
+        window.set_cases([
+            (f'SYN-{index:02}', f'PT Contoh Fiktif Dengan Nama Panjang {index:02}', ('2025', '2024'))
+            for index in range(8)
+        ])
+        qt.processEvents()
+        picker = window.case_picker
+        view = picker.view()
+        assert picker.isVisible()
+        QTest.keyClick(picker, Qt.Key.Key_F4)
+        for _ in range(100):
+            if view.isVisible():
+                break
+            QTest.qWait(20)
+        assert view.isVisible()
+        row_height = view.visualRect(view.currentIndex()).height()
+        assert 0 < row_height <= view.fontMetrics().height() + 12, (
+            view.sizeHintForRow(view.currentIndex().row()), view.viewport().size())
+        assert view.verticalScrollBar().maximum() > 0
+        QTest.keyClick(view, Qt.Key.Key_Escape)
+        assert not view.isVisible()
+    finally:
+        window.close()
+
+
 @pytest.mark.parametrize('custom', [False, True], ids=['built-in', 'drop-in-qss'])
-def test_qt_settings_theme_changes_only_on_successful_save(qt, tmp_path, monkeypatch, custom):
+def test_qt_settings_theme_applies_on_selection_and_save_persists(qt, tmp_path, monkeypatch, custom):
     from shutil import copytree
 
     from PySide6.QtGui import QColor
@@ -1690,7 +1723,6 @@ def test_qt_settings_theme_changes_only_on_successful_save(qt, tmp_path, monkeyp
     previous_style = _current_style_key()
     previous_stylesheet, previous_palette = qt.styleSheet(), qt.palette()
     apply_theme(qt)
-    light = qt.styleSheet()
     window = QtWorkspaceApp(tmp_path, automatic_updates=False)
     try:
         window.settings_button.click()
@@ -1700,20 +1732,28 @@ def test_qt_settings_theme_changes_only_on_successful_save(qt, tmp_path, monkeyp
         index = dialog.theme.findData(theme)
         assert dialog.theme.itemText(index) == ('Forest Green' if custom else 'Gelap')
         dialog.theme.setCurrentIndex(index)
+        assert '#83b9ff' in qt.styleSheet()
+        assert window.centralWidget().property('workspaceTheme') == 'dark'
+        assert dialog.status.text() == 'Tema diterapkan. Simpan untuk menyimpan pilihan tema.'
+        assert load_preferences(tmp_path)['theme'] == 'light'
+        if custom:
+            assert 'QDialog { background: #244a3a; }' in qt.styleSheet()
         dialog.reject()
-        discard = next(button for button in dialog.prompt.buttons() if button.text() == 'Abaikan')
-        discard.click()
         assert window._tool_dialog is None
-        assert qt.styleSheet() == light
+        assert '#83b9ff' in qt.styleSheet()
+        assert load_preferences(tmp_path)['theme'] == 'light'
 
         window.settings_button.click()
         dialog = window._tool_dialog
-        assert dialog.theme.currentData() == 'light'
-        dialog.theme.setCurrentIndex(dialog.theme.findData(theme))
+        assert dialog.theme.currentData() == theme
+        dialog.theme.setCurrentIndex(dialog.theme.findData('light'))
+        assert '#0b66b4' in qt.styleSheet()
+        dialog.theme.setCurrentIndex(index)
+        assert '#83b9ff' in qt.styleSheet()
         with monkeypatch.context() as unavailable:
             unavailable.setattr(qt_settings, 'save_preferences', cannot_save)
             dialog.save_button.click()
-        assert qt.styleSheet() == light
+        assert '#83b9ff' in qt.styleSheet()
         assert load_preferences(tmp_path)['theme'] == 'light'
         dialog.save_button.click()
         assert '#83b9ff' in qt.styleSheet()

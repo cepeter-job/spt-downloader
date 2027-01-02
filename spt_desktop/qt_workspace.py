@@ -1,9 +1,9 @@
 """Qt Widgets view for the case-scoped Design B workspace."""
 
-from PySide6.QtCore import QDate, QEvent, QLocale, QSignalBlocker, Qt
+from PySide6.QtCore import QDate, QEvent, QLocale, QSignalBlocker, QSize, Qt
 from PySide6.QtWidgets import (
     QApplication, QBoxLayout, QComboBox, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QListWidget,
-    QMainWindow, QProgressBar, QPushButton, QScrollArea, QVBoxLayout, QWidget,
+    QMainWindow, QProgressBar, QPushButton, QScrollArea, QSizePolicy, QStyledItemDelegate, QVBoxLayout, QWidget,
 )
 
 from .interaction import AUDIT_PROGRAM_CASE_STEP
@@ -47,6 +47,23 @@ def action_button(text_key, action):
         button.clicked.connect(action)
     button.setEnabled(action is not None)
     return button
+
+
+class _CompactChoiceDelegate(QStyledItemDelegate):
+    def sizeHint(self, option, index):
+        metrics = option.fontMetrics
+        return QSize(metrics.horizontalAdvance(index.data() or '') + 12, metrics.height() + 8)
+
+
+def compact_combo(combo):
+    # Fusion's menu popup ignores maxVisibleItems. Use the scrolling list
+    # and measure its text rows without qt-material's item geometry.
+    combo.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+    combo.setStyleSheet('QComboBox { combobox-popup: 0; }')
+    view = combo.view()
+    view.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+    combo.setItemDelegate(_CompactChoiceDelegate(view))
+    return combo
 
 
 def _layout_label(key, role):
@@ -235,6 +252,7 @@ class _WorkspaceLayout:
         layout.setContentsMargins(0, 0, 0, 0)
         self.case_picker = QComboBox()
         self.case_picker.setObjectName('workspace_case')
+        compact_combo(self.case_picker)
         self.case_picker.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         self.case_picker.setPlaceholderText(copy_text('my_cases.title'))
         self.case_picker.currentIndexChanged.connect(self._case_changed)
