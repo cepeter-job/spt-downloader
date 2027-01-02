@@ -2088,6 +2088,10 @@ class _RequestEventsMixin:
             return 'ppn_primary'
         if url == ORIGIN + '/returnsheet/api/loadndvat/lc-grid/footer':
             return 'ppn_lc_footer'
+        if url == ORIGIN + '/returnsheet/api/prefillreturnsheet/article-2126':
+            return 'pph21_primary'
+        if url == ORIGIN + '/returnsheet/api/loadarticle2126/branchid-summary-grid':
+            return 'pph21_branch_summary'
         roles = {
             ORIGIN + '/returnsheet/api/loadwtr/' + name + '-grid': 'unifikasi_' + name.replace('-', '_')
             for name in ('list-i-bpu', 'list-i-bpnr', 'list-ii-sp', 'list-ii-cy', 'attachment-i')

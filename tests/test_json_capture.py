@@ -1223,6 +1223,8 @@ def test_real_initial_prefill_before_view_returns_is_bound_and_list_observer_unp
     ('loadndvat/lb3-grid', 'ppn_lb3'),
     ('loadndvat/lc-grid', 'ppn_lc'),
     ('loadndvat/lc-grid/footer', 'ppn_lc_footer'),
+    ('prefillreturnsheet/article-2126', 'pph21_primary'),
+    ('loadarticle2126/branchid-summary-grid', 'pph21_branch_summary'),
     ('synthetic-private-path', 'other'),
     ('loadndvat/la1-grid/synthetic-private-path', 'other'),
     ('reference', 'masa_reference'),
@@ -1236,7 +1238,9 @@ def test_failed_request_logs_only_fixed_endpoint_role(tmp_path, suffix, role):
     root = tmp_path / 'logs'
     with diagnostics.session(root, 'worker') as log:
         selected = record()
-        selected['meta']['Jenis Pajak'] = 'PPh Unifikasi' if role.startswith('unifikasi_') or suffix == 'reference' else 'PPN'
+        selected['meta']['Jenis Pajak'] = (
+            'PPh Unifikasi' if role.startswith('unifikasi_') or suffix == 'reference'
+            else 'PPh Pasal 21/26' if role.startswith('pph21_') else 'PPN')
         url = module.UNIFIKASI_REFERENCE_URL if suffix == 'reference' else ORIGIN + '/returnsheet/api/' + suffix
         method = 'GET' if suffix == 'reference' else 'POST'
         with module.DetailJsonCapture(context, page, selected, list(SCOPE), tmp_path, ordinal=7) as capture:

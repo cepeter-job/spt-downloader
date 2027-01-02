@@ -6,31 +6,31 @@ This list records what still has no reviewed direct API acquisition or native pr
 
 ## Masa and PPh 21/26
 
-Direct acquisition covers eighteen paginated grids: six PPN `loadndvat` grids (`la1`, `la2`, `lb1`, `lb2`, `lb3`, `lc`), five Unifikasi `loadwtr` grids (`list-i-bpu`, `list-i-bpnr`, `list-ii-sp`, `list-ii-cy`, `attachment-i`), and seven PPh 21/26 `loadarticle2126` attachment grids. The owners are listed in `coretax_json_capture._masa_grid_roles()`.
+Direct acquisition covers eighteen paginated grids: six PPN `loadndvat` grids (`la1`, `la2`, `lb1`, `lb2`, `lb3`, `lc`), five Unifikasi `loadwtr` grids (`list-i-bpu`, `list-i-bpnr`, `list-ii-sp`, `list-ii-cy`, `attachment-i`), and seven PPh 21/26 `loadarticle2126` attachment grids. The owners are listed in `coretax_json_capture._masa_grid_roles()`. Direct single-request acquisition (PR #724, merged `3b397e3c`) additionally covers the five unpaginated endpoints below: passive-first, one reviewed POST only when the natural request was never observed, byte-identical observer custody required, ordinary refusals fall back whole-record, 401/403 and identity/byte contradictions fatal. Exact-head live acceptance remains pending (see Test outcome table).
 
 | Gap | Endpoint | Current state | Source |
 | --- | --- | --- | --- |
-| PPN Induk primary | `/returnsheet/api/prefillreturnsheet/nvat` | Passive only | `coretax_masa_observer.py:493` |
-| PPN `C` footer | `/returnsheet/api/loadndvat/lc-grid/footer` | Passive only | `coretax_json_capture.py:2078` |
+| PPN Induk primary | `/returnsheet/api/prefillreturnsheet/nvat` | Direct single-request (PR #724) | `coretax_json_capture.py:723` |
+| PPN `C` footer | `/returnsheet/api/loadndvat/lc-grid/footer` | Direct single-request (PR #724) | `coretax_json_capture.py:723` |
 | Unifikasi Induk `income-taxes` tree | `loadwtr` tree | Passive only | `docs/contracts/native-masa.md:43` |
-| PPh 21/26 Induk prefill (`onManualClick=false`) | `/returnsheet/api/prefillreturnsheet/article-2126` | Passive only | `coretax_pph21_observer.py:380` |
-| `Branch ID Summary` | Unpaginated grid | Passive only | `docs/contracts/native-masa.md:43` |
+| PPh 21/26 Induk prefill (`onManualClick=false`) | `/returnsheet/api/prefillreturnsheet/article-2126` | Direct single-request (PR #724) | `coretax_pph21_observer.py:237` |
+| `Branch ID Summary` | Unpaginated grid | Direct single-request (PR #724) | `coretax_pph21_observer.py:237` |
 
-Passive capture still projects these forms when the portal issues the request during the owned traversal. The gap is acquisition, not projection: when the request is not observed, an ordinary native refusal falls back to whole-record DOM and may still yield a COMPLETE return. Missing or ambiguous final evidence stays PARTIAL. Identity, authorization, privacy and source contradictions are fatal.
+Passive capture still projects these forms when the portal issues the request during the owned traversal. Direct acquisition fires only when the natural request was not observed; it never duplicates a natural request. An ordinary native refusal still falls back to whole-record DOM and may still yield a COMPLETE return. Missing or ambiguous final evidence stays PARTIAL. Identity, authorization, privacy and source contradictions are fatal.
 
-| Endpoint | Passive binding | Fails as |
+| Endpoint | Binding | Fails as |
 | --- | --- | --- |
 | `/returnsheet/api/prefillreturnsheet/nvat` | `observe_masa_forms`, Induk primary | `ppn_primary` |
 | `/returnsheet/api/prefillreturnsheet/withholding-tax` | `observe_masa_forms`, Induk primary | `unifikasi_primary` |
 | `/returnsheet/api/loadndvat/lc-grid/footer` | `observe_masa_forms`, `C` `footer_source` | `ppn_lc_footer` |
-| `/returnsheet/api/prefillreturnsheet/article-2126` | `observe_pph21_forms`, Induk primary | `other` |
-| `/returnsheet/api/loadarticle2126/branchid-summary-grid` | `observe_pph21_forms`, optional sixth tab | `other` |
+| `/returnsheet/api/prefillreturnsheet/article-2126` | `observe_pph21_forms`, Induk primary | `pph21_primary` |
+| `/returnsheet/api/loadarticle2126/branchid-summary-grid` | `observe_pph21_forms`, optional sixth tab | `pph21_branch_summary` |
 
-The `other` failure role for the two PPh 21/26 endpoints is a diagnostics gap, not an acquisition gap. `_failed_endpoint_role` in `coretax_json_capture.py` maps only the PPN and Unifikasi endpoints. Fixing it changes diagnostics labels only.
+`_failed_endpoint_role` in `coretax_json_capture.py` maps all five endpoints to their fixed roles above; unknown URLs still emit `other`. This changes diagnostics labels only, not acquisition or projection.
 
 ## Gap 1: PPN Induk primary
 
-The PPN Induk has no source grid. Its values come from the passively observed `prefillreturnsheet/nvat` primary, and the `C` footer supersedes the Induk and `C` totals. The one-row Bootstrap label tables in the panel are layout only: they carry no values and are excluded from the table count in `observe_masa_forms`. The gap is direct acquisition of the primary.
+The PPN Induk has no source grid. Its values come from the passively observed `prefillreturnsheet/nvat` primary, and the `C` footer supersedes the Induk and `C` totals. The one-row Bootstrap label tables in the panel are layout only: they carry no values and are excluded from the table count in `observe_masa_forms`. Direct single-request acquisition of the primary shipped in PR #724 (merged `3b397e3c`); exact-head live acceptance remains pending.
 
 Test steps for an authorized operator:
 
@@ -45,7 +45,7 @@ Test steps for an authorized operator:
 4. Repeat with a Normal and an amendment return, and with a return that has no `C` grid rows.
 5. Record the outcome in the table below. An ordinary native refusal falls back to whole-record DOM and may still yield a COMPLETE return. Missing or ambiguous final evidence stays PARTIAL. Identity, authorization, privacy and source contradictions are fatal.
 
-Passing this test shows the passive primary is sufficient for a complete Induk. Direct acquisition of the primary becomes a separate decision.
+Passing this test at the implementation head proves the direct single-request path against the portal; the passive-only sample below remains historical evidence.
 
 ## Corporate
 
