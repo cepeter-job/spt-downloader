@@ -20,7 +20,7 @@ import pytest
 import coretax_build_pins as pins_mod
 import coretax_corporate
 
-from support_corporate_native import stub_corporate_identity
+from support_corporate_native import observe_corporate_worker, stub_empty_corporate_view
 
 DIGEST_A = 'a' * 64
 DIGEST_B = 'b' * 64
@@ -393,12 +393,6 @@ def test_auto_refresh_records_nothing_when_no_asset_verifies(isolated_overlay):
     assert not isolated_overlay.exists(), 'an unverified build must not be persisted'
 
 
-def _stub_empty_corporate_view(monkeypatch):
-    stub_corporate_identity(monkeypatch)
-    monkeypatch.setattr(coretax_corporate, '_tabs',
-                        lambda page: (object(), SimpleNamespace(count=lambda: 0)))
-
-
 def test_gate_records_the_overlay_when_the_loaded_digest_is_missing(
         monkeypatch, tmp_path, isolated_overlay):
     """A renamed chunk leaves no loaded digest; the run must still self-heal.
@@ -408,22 +402,16 @@ def test_gate_records_the_overlay_when_the_loaded_digest_is_missing(
     must still run, record what verifies, and refuse admission for this run.
     """
     import coretax_corporate
-    from spt_desktop import diagnostics
     from test_diagnostics import records
 
-    _stub_empty_corporate_view(monkeypatch)
+    stub_empty_corporate_view(monkeypatch)
 
     def evaluate(script, *args):
         # Nothing loaded for the pinned CIT URL; a fresh fetch still verifies.
         return None if script in (coretax_corporate._STRUCTURAL_BUILD_HASH, coretax_corporate._BUILD_HASH) else DIGEST_B
 
     page = SimpleNamespace(url='https://synthetic.invalid/view', evaluate=evaluate)
-    record = {'list_url': 'https://synthetic.invalid/list', 'record_id': 'SYNTHETIC-ID'}
-    with diagnostics.session(tmp_path, 'worker') as log:
-        forms = coretax_corporate.observe_forms(
-            page, record, ('synthetic', 2025, 'period'), object(),
-            approved_digest=DIGEST_A)
-        assert log.flush()
+    forms = observe_corporate_worker(page, tmp_path, DIGEST_A)
 
     assert forms is None
     events = records(tmp_path)
@@ -455,22 +443,15 @@ def test_gate_auto_admits_on_drift_and_emits_diagnostic(
     24 Nov and fell to DOM on 26 Nov purely because the portal redeployed. The
     gate must now re-verify and admit instead of silently degrading.
     """
-    import coretax_corporate
-    from spt_desktop import diagnostics
     from test_diagnostics import records
 
-    _stub_empty_corporate_view(monkeypatch)
+    stub_empty_corporate_view(monkeypatch)
 
     def evaluate(script, *args):
         return DIGEST_B  # the redeployed build, every asset verifies
 
     page = SimpleNamespace(url='https://synthetic.invalid/view', evaluate=evaluate)
-    record = {'list_url': 'https://synthetic.invalid/list', 'record_id': 'SYNTHETIC-ID'}
-    with diagnostics.session(tmp_path, 'worker') as log:
-        forms = coretax_corporate.observe_forms(
-            page, record, ('synthetic', 2025, 'period'), object(),
-            approved_digest=DIGEST_A)
-        assert log.flush()
+    forms = observe_corporate_worker(page, tmp_path, DIGEST_A)
 
     assert forms is None, 'the stubbed tab list is empty, so observation stops'
     events = records(tmp_path)
@@ -484,22 +465,16 @@ def test_gate_refuses_and_records_nothing_when_the_remeasure_disagrees(
         monkeypatch, tmp_path, isolated_overlay):
     """A page whose loaded chunk differs from a fresh fetch stays fail-closed."""
     import coretax_corporate
-    from spt_desktop import diagnostics
     from test_diagnostics import records
 
-    _stub_empty_corporate_view(monkeypatch)
+    stub_empty_corporate_view(monkeypatch)
 
     def evaluate(script, *args):
         # The loaded chunk is DIGEST_B; a fresh fetch of the same URL says DIGEST_A.
         return DIGEST_A if script not in (coretax_corporate._STRUCTURAL_BUILD_HASH, coretax_corporate._BUILD_HASH) else DIGEST_B
 
     page = SimpleNamespace(url='https://synthetic.invalid/view', evaluate=evaluate)
-    record = {'list_url': 'https://synthetic.invalid/list', 'record_id': 'SYNTHETIC-ID'}
-    with diagnostics.session(tmp_path, 'worker') as log:
-        forms = coretax_corporate.observe_forms(
-            page, record, ('synthetic', 2025, 'period'), object(),
-            approved_digest=DIGEST_A)
-        assert log.flush()
+    forms = observe_corporate_worker(page, tmp_path, DIGEST_A)
 
     assert forms is None
     events = records(tmp_path)
@@ -844,7 +819,7 @@ def test_fetch_only_drift_cannot_admit_a_new_pin(monkeypatch, tmp_path, isolated
     from spt_desktop import diagnostics
     from test_diagnostics import records
 
-    _stub_empty_corporate_view(monkeypatch)
+    stub_empty_corporate_view(monkeypatch)
 
     def evaluate(script, *args):
         if script is coretax_corporate._BUILD_HASH:

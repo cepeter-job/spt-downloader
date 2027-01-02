@@ -7,7 +7,7 @@ from tempfile import NamedTemporaryFile
 
 from . import diagnostics
 from .build_info import resource_root
-from .json_policy import read_catalog_entries
+from .json_policy import decode_catalog_entries
 from .kkp_plan import KkpRefused, MAX_CATALOG_OPTIONS, TAXES, valid_catalog_label
 
 
@@ -32,7 +32,9 @@ def _validate(entries):
 
 def _read_catalog(path, *, source='local'):
     try:
-        entries, reason = read_catalog_entries(path, max_bytes=_MAX_BYTES, version=_VERSION)
+        with path.open('rb') as stream:
+            raw = stream.read(_MAX_BYTES + 1)
+        entries, reason = decode_catalog_entries(raw, max_bytes=_MAX_BYTES, version=_VERSION)
         if reason is None:
             _validate(entries)
             return entries

@@ -49,6 +49,28 @@ def stub_corporate_identity(monkeypatch):
     monkeypatch.setattr(coretax_json, '_check_corporate_route', lambda *a: None)
 
 
+def stub_empty_corporate_view(monkeypatch):
+    from types import SimpleNamespace
+
+    import coretax_corporate
+
+    stub_corporate_identity(monkeypatch)
+    monkeypatch.setattr(coretax_corporate, '_tabs',
+                        lambda page: (object(), SimpleNamespace(count=lambda: 0)))
+
+
+def observe_corporate_worker(page, tmp_path, approved):
+    import coretax_corporate
+    from spt_desktop import diagnostics
+
+    record = {'list_url': 'https://synthetic.invalid/list', 'record_id': 'SYNTHETIC-ID'}
+    with diagnostics.session(tmp_path, 'worker') as log:
+        forms = coretax_corporate.observe_forms(
+            page, record, ('synthetic', 2025, 'period'), object(), approved_digest=approved)
+        assert log.flush()
+    return forms
+
+
 def assert_projection_dispatch_refusal(
         monkeypatch, driver, adapter, record, forms, result, mode, used, *, form_name):
     import pytest

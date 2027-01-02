@@ -12,7 +12,9 @@ from test_diagnostics import records
 from test_mpn import scope_run
 from test_mpn_capture_protocol import SyntheticUI
 
-from support_corporate_native import stub_corporate_identity
+from support_corporate_native import (
+    observe_corporate_worker, stub_corporate_identity, stub_empty_corporate_view,
+)
 
 
 def _build_gate_page(observed, measurable=None):
@@ -69,21 +71,14 @@ def test_corporate_unsupported_stage_keeps_whole_record_fallback(monkeypatch, tm
 ])
 def test_corporate_build_gate_never_admits_missing_or_mismatched_digests(
         monkeypatch, tmp_path, observed, approved, expected):
-    import coretax_corporate
-    from spt_desktop import diagnostics
-
-    stub_corporate_identity(monkeypatch)
-    monkeypatch.setattr(coretax_corporate, '_tabs',
-                        lambda page: (object(), SimpleNamespace(count=lambda: 0)))
-    page = _build_gate_page(observed)
-    record = {'list_url': 'https://synthetic.invalid/list', 'record_id': 'SYNTHETIC-ID'}
-    with diagnostics.session(tmp_path, 'worker') as log:
-        forms = coretax_corporate.observe_forms(
-            page, record, ('synthetic', 2025, 'period'), object(), approved_digest=approved)
-        assert log.flush()
-    assert forms is None
-    events = [e for e in records(tmp_path) if e['event'] == 'corporate.observe_unavailable']
+    events = _observe_build_gate_refusal(monkeypatch, tmp_path, observed, approved)
     assert len(events) == 1 and events[0]['corporate_observer_stage'] == expected
+
+
+def _observe_build_gate_refusal(monkeypatch, tmp_path, observed, approved):
+    stub_empty_corporate_view(monkeypatch)
+    assert observe_corporate_worker(_build_gate_page(observed), tmp_path, approved) is None
+    return [event for event in records(tmp_path) if event['event'] == 'corporate.observe_unavailable']
 
 
 def test_corporate_build_gate_refuses_when_nothing_loaded_and_fetch_succeeds(
@@ -176,20 +171,7 @@ def test_corporate_build_mismatch_names_admission_and_lets_structure_decide(
     tripwire: the drift is reported as ``build.contract_drift`` and the
     structural probe below decides admission.
     """
-    import coretax_corporate
-    from spt_desktop import diagnostics
-
-    stub_corporate_identity(monkeypatch)
-    monkeypatch.setattr(coretax_corporate, '_tabs',
-                        lambda page: (object(), SimpleNamespace(count=lambda: 0)))
-    page = _build_gate_page(observed)
-    record = {'list_url': 'https://synthetic.invalid/list', 'record_id': 'SYNTHETIC-ID'}
-    with diagnostics.session(tmp_path, 'worker') as log:
-        forms = coretax_corporate.observe_forms(
-            page, record, ('synthetic', 2025, 'period'), object(), approved_digest=approved)
-        assert log.flush()
-    assert forms is None
-    events = [e for e in records(tmp_path) if e['event'] == 'corporate.observe_unavailable']
+    events = _observe_build_gate_refusal(monkeypatch, tmp_path, observed, approved)
     # The digest no longer refuses on its own: the structural probe decides.
     assert len(events) == 1 and events[0]['corporate_observer_stage'] == 'tabs'
     # The drift is named either way, with the fixed enum only: a re-measured
@@ -335,36 +317,9 @@ class _ObserverTab:
 
 
 def test_corporate_disabled_panel_binds_inert_path_without_inspection(monkeypatch):
-    import coretax_corporate
-
-    stub_corporate_identity(monkeypatch)
-
-    tabs = [_ObserverTab('Induk', False), _ObserverTab('L1-D', True), _ObserverTab('L1-B', True),
-            _ObserverTab('L2', True), _ObserverTab('L3', True), _ObserverTab('L4', True), _ObserverTab('L6', True),
-            _ObserverTab('L7', True), _ObserverTab('L8', True), _ObserverTab('L9', True),
-            _ObserverTab('L10-A', True), _ObserverTab('L10-B', True), _ObserverTab('L10-C', True),
-            _ObserverTab('L10-D', True), _ObserverTab('L11-A', True), _ObserverTab('L11-B', True),
-            _ObserverTab('L11-C', True)]
-
-    def fake_tabs(page):
-        return object(), SimpleNamespace(count=lambda: len(tabs),
-                                         nth=lambda i: tabs[i])
-
-    monkeypatch.setattr(coretax_corporate, '_tabs', fake_tabs)
-    form = SimpleNamespace(count=lambda: 1, is_visible=lambda: True)
-    panel = SimpleNamespace(locator=lambda selector: form)
-    inspected = []
-
-    def fake_panel(page, view, tab, caption, record, check_cancel):
-        inspected.append(caption)
-        return panel
-
-    monkeypatch.setattr(coretax_corporate, '_native_panel', fake_panel)
-    page = _build_gate_page('c' * 64)
-    forms = coretax_corporate.observe_forms(
-        page, {'list_url': 'https://synthetic.invalid/list',
-               'record_id': 'SYNTHETIC-ID'},
-        ('synthetic', 2025, 'period'), object(), approved_digest='c' * 64)
+    captions = ['Induk', 'L1-D', 'L1-B', 'L2', 'L3', 'L4', 'L6', 'L7', 'L8',
+                'L9', 'L10-A', 'L10-B', 'L10-C', 'L10-D', 'L11-A', 'L11-B', 'L11-C']
+    forms, inspected = _observe_with_tabs(monkeypatch, [False] + [True] * 16, captions)
     assert forms is not None
     assert [form['name'] for form in forms] == ['Induk', 'L1-D', 'L1-B', 'L2',
                                                 'L3', 'L4', 'L6', 'L7', 'L8',

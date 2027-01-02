@@ -26,10 +26,8 @@ def strict_object_pairs(pairs, duplicate_error):
     return result
 
 
-def read_catalog_entries(path, *, max_bytes, version):
+def decode_catalog_entries(raw, *, max_bytes, version):
     """Check the bounded catalog envelope; callers validate the entries."""
-    with path.open('rb') as stream:
-        raw = stream.read(max_bytes + 1)
     if len(raw) > max_bytes:
         return None, 'oversized'
     document = json.loads(raw)
