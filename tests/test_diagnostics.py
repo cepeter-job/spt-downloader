@@ -35,6 +35,23 @@ def test_renderer_timing_schema_keeps_bounded_numbers_and_rounds(field, tmp_path
     assert [row.get(field) for row in events] == [0, 1, 1.23, 604_800_000]
 
 
+def test_json_response_rejection_drops_unreviewed_fields_and_statuses(tmp_path):
+    d = diagnostics()
+    private = 'fixture-private-metadata'
+    with d.session(tmp_path, 'worker', level='INFO') as log:
+        for status in (100, 599, 99, 600, True, 200.0, private, None):
+            d.record('json.response_rejected', level='WARNING', failed_endpoint_role=private,
+                     json_response_error_category='privacy_inspection', json_response_http_status=status,
+                     url=private, body=private)
+        assert log.flush()
+    events = [row for row in records(tmp_path) if row['event'] == 'json.response_rejected']
+    assert [row.get('json_response_http_status') for row in events] == [
+        100, 599, None, None, None, None, None, None]
+    assert all(row['json_response_error_category'] == 'privacy_inspection' for row in events)
+    assert all('failed_endpoint_role' not in row for row in events)
+    assert private not in json.dumps(events)
+
+
 def test_corporate_missing_forms_keeps_only_fixed_sheet_names(tmp_path):
     d = diagnostics()
     with d.session(tmp_path, 'worker') as log:
