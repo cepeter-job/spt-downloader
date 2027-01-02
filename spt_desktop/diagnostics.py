@@ -51,7 +51,7 @@ EVENTS = frozenset({
     'masa.ppn_direct_acquisition', 'masa.unifikasi_direct_acquisition', 'pph21.direct_acquisition',
     'masa.direct_acquisition_refused', 'masa.direct_grid_cleanup_failed', 'masa.seed_reacquired',
     'masa.direct_single_acquisition',
-    'json.request_failed',
+    'json.request_failed', 'json.response_rejected',
     'table.dom_read_failed', 'table.state_read_failed', 'table.identity_refused', 'table.page_timing',
     'table.initial_loading', 'table.reset_timing', 'table.first_page_timing',
     'table.browser_rpc_probe', 'table.existing_rpc_started', 'table.existing_rpc_timing',
@@ -401,7 +401,10 @@ ENUMS = {
         'unifikasi_list_i_bpnr', 'unifikasi_list_ii_sp', 'unifikasi_list_ii_cy',
         'unifikasi_attachment_i', 'masa_reference', 'other', 'ppn_primary',
         'ppn_la1', 'ppn_la2', 'ppn_lb1', 'ppn_lb2', 'ppn_lb3', 'ppn_lc', 'ppn_lc_footer',
-        'pph21_primary', 'pph21_branch_summary'}),
+        'pph21_primary', 'pph21_branch_summary', 'corporate_primary', 'corporate_load',
+        'corporate_reference', 'corporate_tin_lookup'}),
+    'json_response_error_category': frozenset({
+        'syntax', 'encoding', 'strict_policy', 'nesting', 'decoder_value', 'privacy_inspection'}),
     'build_source': frozenset({'main', 'article', 'ppn_chunk', 'unifikasi_chunk',
                                'corporate', 'vendor', 'pdf_guard', 'overlay'}),
     'refresh_asset': frozenset({'cit', 'main', 'vendor', 'l1', 'l2', 'l3', 'other', 'overlay'}),
@@ -668,11 +671,11 @@ def _error_summary(error):
     return result
 
 
-def _bounded_int_fields(fields, result, names, limit):
-    """Copy each non-negative integer field at or below ``limit`` unchanged."""
+def _bounded_int_fields(fields, result, names, limit, *, minimum=0):
+    """Copy integer fields within the inclusive bounds unchanged."""
     for name in names:
         value = fields.get(name)
-        if type(value) is int and 0 <= value <= limit:
+        if type(value) is int and minimum <= value <= limit:
             result[name] = value
 
 
@@ -759,9 +762,7 @@ def _safe_fields(fields):
         value = fields.get(name)
         if type(value) in (int, float) and 0 <= value <= 604_800_000:
             result[name] = round(value, 2)
-    status = fields.get('cli_http_status')
-    if type(status) is int and 100 <= status <= 599:
-        result['cli_http_status'] = status
+    _bounded_int_fields(fields, result, ('cli_http_status', 'json_response_http_status'), 599, minimum=100)
     value = fields.get('duration_ms')
     if type(value) in (int, float) and 0 <= value <= 604_800_000:
         result['duration_ms'] = round(value, 2)

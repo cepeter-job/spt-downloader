@@ -612,17 +612,60 @@ def test_wait_masa_seed_does_not_accept_in_flight_none_status():
     assert observations == []
 
 
-@pytest.mark.parametrize('raw', [b'not-json', b'{"bad":NaN}', b'{"bad":Infinity}', b'\xff'])
-def test_invalid_json_cannot_be_persisted_as_safe_decoder_input(tmp_path, raw):
+@pytest.mark.parametrize('path,method,raw,status,role,category', [
+    pytest.param('/returnsheet/api/prefillreturnsheet/corporate-income?fixture=fixture-private-query', 'POST',
+                 b'fixture-private-body', 200, 'corporate_primary', 'syntax', id='syntax'),
+    pytest.param('/returnsheet/api/loadcit/l3-table-b-grid', 'POST',
+                 b'{"fixture-private-body":NaN}', 502, 'corporate_load', 'strict_policy', id='nan'),
+    pytest.param('/returnsheet/api/loadcit/l4-table-a-grid/footer', 'POST',
+                 b'{"fixture-private-body":Infinity}', 200, 'corporate_load', 'strict_policy', id='infinity'),
+    pytest.param('/referencedata/api/currentreferencedata/id-ID/CIT_TAX_RATE', 'GET',
+                 b'\xff', 200, 'corporate_reference', 'encoding', id='encoding'),
+    pytest.param('/returnsheet/api/prefillreturnsheet/getinfotin', 'POST',
+                 b'{"fixture-private-body":0,"fixture-private-body":1}', 400, 'corporate_tin_lookup',
+                 'strict_policy', id='duplicate-key'),
+    pytest.param('/returnsheet/api/fixture-private-route', 'POST',
+                 b'{"text":"{fixture-private-body"}', 200, 'other', 'privacy_inspection', id='privacy-inspection'),
+    pytest.param('/returnsheet/api/prefillreturnsheet/nvat', 'POST',
+                 b'[' * 10_000 + b']' * 10_000, 200, 'ppn_primary', 'nesting', id='nesting'),
+    pytest.param('/returnsheet/api/fixture-private-route', 'POST',
+                 b'9' * 5_000, 200, 'other', 'decoder_value', id='integer-limit'),
+])
+def test_invalid_json_is_not_saved_and_logs_only_safe_categories(
+        tmp_path, path, method, raw, status, role, category):
+    from spt_desktop import diagnostics
+    from test_diagnostics import records
+
     module = capture_module()
     context = Context()
     page = Page(context, DETAIL_URL)
-    with new_capture(module, context, page, tmp_path) as capture:
-        exchange(context, page, raw=raw)
-        capture.bind_detail_page(page)
-        result = capture.drain()
-        assert not result['responses'] and result['complete'] is False
-        assert 'invalid-json' in result['reasons']
+    selected = record()
+    selected['meta']['Jenis Pajak'] = 'PPh Badan'
+    selected['source_fields'] = {'TaxTypeCode': 'ICT_RCIT', 'ReturnSheetTypeCode': 'ICT_RCITR'}
+    with diagnostics.session(tmp_path, 'worker', level='INFO') as log:
+        with module.DetailJsonCapture(context, page, selected, list(SCOPE), tmp_path, ordinal=7) as capture:
+            response = exchange(context, page, url=ORIGIN + path, method=method, raw=raw, status=status)
+            capture.bind_detail_page(page)
+            result = capture.drain()
+        assert log.flush()
+    assert response.reads == 1
+    manifest = stored(tmp_path, result)
+    assert manifest['responses'] == []
+    assert manifest['complete'] is False
+    assert manifest['reasons'] == ['invalid-json']
+    assert not list(tmp_path.rglob('response-*.json'))
+    entries = records(tmp_path)
+    warning, = [row for row in entries if row['event'] == 'json.response_rejected']
+    assert warning['level'] == 'WARNING'
+    assert warning['failed_endpoint_role'] == role
+    assert warning['json_response_http_status'] == status
+    assert warning['json_response_error_category'] == category
+    assert 'error' not in warning
+    log_text = json.dumps(entries)
+    assert ORIGIN not in log_text
+    assert 'fixture-private-' not in log_text
+    assert TAXPAYER not in log_text
+    assert RECORD not in log_text
 
 
 @pytest.mark.parametrize('content_type', ['text/html', 'application/pdf'])

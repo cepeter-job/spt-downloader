@@ -47,6 +47,12 @@ These fields are diagnostic evidence, not capture proof: preserve every original
 
 Use only fixed `capture_timeout`, `capture_safety_refusal` or `capture_failed` messages for capture table/panel/view failures and inventory catch. Keep existing PARTIAL/Stop/filter/PDF behavior and later-panel recovery. Diagnostic `error=exception` uses closed type/frame sanitizer; never replace with arbitrary exception class names or serialize exception text. Optional diagnostic root lookup, including RuntimeError and logging OFF, cannot prevent CLI execution. Keep old private checkpoints readable.
 
+`json.response_rejected` records the fixed endpoint role, bounded HTTP status
+and error category when an owned detail JSON response fails decoding or privacy
+inspection. It uses metadata already held for the response. Do not log the URL,
+headers, body, parser text or exception. Keep the `invalid-json` reason and its
+fatal hybrid refusal; the warning grants no fallback or new portal request.
+
 The `l3b_native_gate` enum admits the fixed `eta_exceeded` value for the
 measured-throughput early abort and the fixed probe gates `page_budget`,
 `page_size_probe`, `probe_packet` and `probe_projection` for the larger-page

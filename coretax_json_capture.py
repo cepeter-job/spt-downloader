@@ -25,7 +25,7 @@ from uuid import uuid4
 
 from spt_desktop.json_policy import SECRET_KEYS as _SECRET_KEYS, SECRET_TEXT as _SECRET_TEXT
 from coretax_json import (BindingLostError, JsonSafetyError, PPH21_REFERENCE_URLS, UNIFIKASI_REFERENCE_URL,
-                          CORPORATE_COUNTRY_REFERENCE_URL, CORPORATE_L10A_ACQUISITION_URLS,
+                          CORPORATE_COUNTRY_REFERENCE_URL, CORPORATE_L10A_ACQUISITION_URLS, CORPORATE_TIN_LOOKUP_URL,
                           CORPORATE_L4_REFERENCE_URLS, L10A_CATALOG_MAX_BYTES, L4_CATALOG_MAX_BYTES,
                           CORPORATE_REFERENCE_REQUESTS, CORPORATE_INDUK_REFERENCE_URLS,
                           INDUK_RATE_CATALOG_MAX_BYTES,
@@ -550,6 +550,20 @@ def _json(raw):
     return json.loads(raw, object_pairs_hook=_object_pairs, parse_constant=_reject_constant)
 
 
+def _json_response_error_category(error, *, inspecting_privacy):
+    if inspecting_privacy:
+        return 'privacy_inspection'
+    if isinstance(error, json.JSONDecodeError):
+        return 'syntax'
+    if isinstance(error, UnicodeError):
+        return 'encoding'
+    if isinstance(error, JsonSafetyError):
+        return 'strict_policy'
+    if isinstance(error, RecursionError):
+        return 'nesting'
+    return 'decoder_value'
+
+
 _OBSERVATION_KEYS = ('url', 'method', 'frame_url', 'sequence', 'request_json', 'status')
 
 
@@ -929,11 +943,18 @@ class _CaptureBindingMixin:
         if self._read_bytes > self._limits['attempt_bytes']:
             self._reason('attempt-byte-limit')
             return None
+        inspecting_privacy = False
         try:
             payload = _json(raw)
+            inspecting_privacy = True
             secret = _has_secret(payload)
-        except (ValueError, JsonSafetyError, RecursionError, UnicodeError):
+        except (ValueError, JsonSafetyError, RecursionError, UnicodeError) as exc:
             self._reason('invalid-json')
+            diagnostics.record('json.response_rejected', level='WARNING',
+                               failed_endpoint_role=self._failed_endpoint_role(entry['url'].partition('?')[0]),
+                               json_response_http_status=entry.get('status'),
+                               json_response_error_category=_json_response_error_category(
+                                   exc, inspecting_privacy=inspecting_privacy))
             return None
         if secret:
             self._reason('secret-body')
@@ -2082,20 +2103,23 @@ class _RequestEventsMixin:
     def _failed_endpoint_role(url):
         if url == UNIFIKASI_REFERENCE_URL or url in PPH21_REFERENCE_URLS:
             return 'masa_reference'
-        if url == ORIGIN + '/returnsheet/api/prefillreturnsheet/withholding-tax':
-            return 'unifikasi_primary'
-        if url == ORIGIN + '/returnsheet/api/prefillreturnsheet/nvat':
-            return 'ppn_primary'
-        if url == ORIGIN + '/returnsheet/api/loadndvat/lc-grid/footer':
-            return 'ppn_lc_footer'
-        if url == ORIGIN + '/returnsheet/api/prefillreturnsheet/article-2126':
-            return 'pph21_primary'
-        if url == ORIGIN + '/returnsheet/api/loadarticle2126/branchid-summary-grid':
-            return 'pph21_branch_summary'
+        if url in CORPORATE_REFERENCE_REQUESTS:
+            return 'corporate_reference'
+        if url.startswith(ORIGIN + '/returnsheet/api/loadcit/'):
+            return 'corporate_load'
         roles = {
+            ORIGIN + '/returnsheet/api/prefillreturnsheet/corporate-income': 'corporate_primary',
+            CORPORATE_TIN_LOOKUP_URL: 'corporate_tin_lookup',
+            ORIGIN + '/returnsheet/api/prefillreturnsheet/withholding-tax': 'unifikasi_primary',
+            ORIGIN + '/returnsheet/api/prefillreturnsheet/nvat': 'ppn_primary',
+            ORIGIN + '/returnsheet/api/loadndvat/lc-grid/footer': 'ppn_lc_footer',
+            ORIGIN + '/returnsheet/api/prefillreturnsheet/article-2126': 'pph21_primary',
+            ORIGIN + '/returnsheet/api/loadarticle2126/branchid-summary-grid': 'pph21_branch_summary',
+        }
+        roles.update({
             ORIGIN + '/returnsheet/api/loadwtr/' + name + '-grid': 'unifikasi_' + name.replace('-', '_')
             for name in ('list-i-bpu', 'list-i-bpnr', 'list-ii-sp', 'list-ii-cy', 'attachment-i')
-        }
+        })
         roles.update({
             ORIGIN + '/returnsheet/api/loadndvat/' + name + '-grid': 'ppn_' + name
             for name in ('la1', 'la2', 'lb1', 'lb2', 'lb3', 'lc')
