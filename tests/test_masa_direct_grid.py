@@ -554,6 +554,10 @@ def test_ppn_direct_acquires_only_missing_offsets_and_matches_passive_workbook(
         assert detail_event['masa_direct_total'] == sum(event['total'] for event in events)
         a2_event = next(e for e in events if e['table_ordinal'] == 2)
         assert a2_event['pages'] == expected_pages and a2_event['total'] == total
+        probe_outcome = 'adopted' if (total, size, seed_first) == (25, 10, 0) else 'skipped'
+        final_size = 100 if probe_outcome == 'adopted' else size
+        assert (a2_event['masa_seed_page_size'], a2_event['masa_final_page_size'],
+                a2_event['masa_page_size_probe']) == (size, final_size, probe_outcome)
 
         if (total, size, seed_first) in ((25, 10, 0), (12, 10, 10)):
             passive_dir = tmp_path / 'passive'
@@ -669,6 +673,8 @@ def test_ppn_direct_probe_rows100_multipage_matches_passive_workbook(
         a2_event = next(event for event in events if event['table_ordinal'] == 2)
         assert a2_event['pages'] == 2 and a2_event['total'] == 115
         assert a2_event['status'] == 'COMPLETE' and a2_event['masa_direct_gate'] == 'verified'
+        assert (a2_event['masa_seed_page_size'], a2_event['masa_final_page_size'],
+                a2_event['masa_page_size_probe']) == (10, 100, 'adopted')
     finally:
         direct.context.close()
         passive.context.close()
@@ -727,6 +733,8 @@ def test_ppn_direct_probe_rejection_falls_back_to_seed_size(
                   if row['event'] == 'masa.ppn_direct_acquisition']
         a2_event = next(event for event in events if event['table_ordinal'] == 2)
         assert a2_event['pages'] == 3 and a2_event['total'] == 25
+        assert (a2_event['masa_seed_page_size'], a2_event['masa_final_page_size'],
+                a2_event['masa_page_size_probe']) == (10, 10, 'rejected')
         assert a2_event['status'] == 'COMPLETE' and a2_event['masa_direct_gate'] == 'verified'
     finally:
         fixture.context.close()
@@ -813,7 +821,8 @@ def test_masa_ppn_probe_helpers_and_rejection_guards(monkeypatch):
         fake, ORIGIN + '/returnsheet/api/loadndvat/la2-grid', seed, seed_raw, 25, 50,
         True, RECORD, 1, {'table': 'synthetic'}, lambda: True,
         lambda *args: pytest.fail('budget-refused probe must not dispatch'),
-        time.monotonic() + 30, None, lambda value: None) == (seed, seed_plan, seed_plan)
+        time.monotonic() + 30, None, lambda value: None) == (
+            seed, seed_plan, seed_plan, (10, 10, 'skipped'))
     fake._seen, fake._limits, fake._masa_ignored_pages = 0, {'responses': 10}, {}
     offset_seed = {**seed, 'First': 10}
     offset_plan = _masa_plan(fake, offset_seed, 25, 10, 50)
@@ -822,14 +831,15 @@ def test_masa_ppn_probe_helpers_and_rejection_guards(monkeypatch):
         True, RECORD, 1, {'table': 'synthetic'}, lambda: True,
         lambda *args: pytest.fail('non-zero seed must not probe'),
         time.monotonic() + 30, None, lambda value: None) == (
-            offset_seed, offset_plan, offset_plan)
+            offset_seed, offset_plan, offset_plan, (10, 10, 'skipped'))
     endpoint = ppn_endpoint
     probe_plan = _masa_plan(fake, probe, 25, 100, 50, extra=1)
     original_probe = _masa_probe
-    for outcome, sequence, expected in [
-        ('adopted', None, (probe, probe_plan, [seed, *probe_plan])),
-        ('rejected', 7, (seed, seed_plan, [seed, probe, *seed_plan[1:]])),
-        ('rejected', None, None),
+    for outcome, sequence, expected, expected_size in [
+        ('adopted', None, (probe, probe_plan, [seed, *probe_plan]), (10, 100, 'adopted')),
+        ('rejected', 7, (seed, seed_plan, [seed, probe, *seed_plan[1:]]), (10, 10, 'rejected')),
+        ('rejected', None, None, (10, 10, 'rejected')),
+        ('stop', None, None, (10, 10, 'stopped')),
     ]:
         fake._masa_ignored_pages = {}
         monkeypatch.setattr('coretax_json_capture._masa_probe',
@@ -838,7 +848,12 @@ def test_masa_ppn_probe_helpers_and_rejection_guards(monkeypatch):
             fake, endpoint, seed, seed_raw, 25, 50, True, RECORD, 3,
             {'table': 'synthetic'}, lambda: True, lambda *args: None,
             time.monotonic() + 30, None, lambda value: None)
-        assert result == expected
+        if outcome == 'stop':
+            assert result == (None, None, None, expected_size)
+        elif expected is None:
+            assert result is None
+        else:
+            assert result == (*expected, expected_size)
         if outcome == 'adopted':
             assert fake._masa_ignored_pages == {endpoint: {3}}
         elif sequence is not None:
@@ -890,8 +905,13 @@ def test_masa_ppn_probe_helpers_and_rejection_guards(monkeypatch):
                          'request_json': probe, 'status': 200})
     assert run_probe({'status': 200, 'raw': wire(probe_rows[:5]).decode()}) == ('rejected', 1)
     from spt_desktop.diagnostics import _safe_fields
-    assert _safe_fields({'masa_direct_gate': 'page_size_probe'}) == {
-        'masa_direct_gate': 'page_size_probe'}
+    assert _safe_fields({'masa_direct_gate': 'page_size_probe',
+                         'masa_page_size_probe': 'adopted',
+                         'masa_seed_page_size': 10,
+                         'masa_final_page_size': 100}) == {
+        'masa_direct_gate': 'page_size_probe', 'masa_page_size_probe': 'adopted',
+        'masa_seed_page_size': 10, 'masa_final_page_size': 100}
+    assert _safe_fields({'masa_page_size_probe': 'unknown'}) == {}
 
 
 def test_ppn_direct_probe_rejected_sequence_is_excluded_from_pages():
@@ -1059,7 +1079,7 @@ def test_masa_unifikasi_probe_helpers_and_rejection_guards(monkeypatch):
         fake, endpoint, seed, seed_raw, 25, 50, False, RECORD, 3,
         {'table': 'synthetic'}, lambda: True, lambda *args: None,
         time.monotonic() + 30, None, lambda value: None) == (
-            probe, probe_plan, [seed, *probe_plan])
+            probe, probe_plan, [seed, *probe_plan], (10, 100, 'adopted'))
     assert calls == [(endpoint, probe)]
     assert fake._masa_ignored_pages == {endpoint: {3}}
 
@@ -1069,7 +1089,7 @@ def test_masa_unifikasi_probe_helpers_and_rejection_guards(monkeypatch):
         fake, pph21_endpoint, seed, seed_raw, 25, 50, False, RECORD, 3,
         {'table': 'synthetic'}, lambda: True, lambda *args: None,
         time.monotonic() + 30, None, lambda value: None) == (
-            probe, probe_plan, [seed, *probe_plan])
+            probe, probe_plan, [seed, *probe_plan], (10, 100, 'adopted'))
     assert calls == [(pph21_endpoint, probe)]
     assert fake._masa_ignored_pages == {pph21_endpoint: {3}}
 
@@ -1081,7 +1101,7 @@ def test_masa_unifikasi_probe_helpers_and_rejection_guards(monkeypatch):
         fake, ORIGIN + '/returnsheet/api/loadndvat/la2-grid', seed, seed_raw, 25, 50, False, RECORD, 3,
         {'table': 'synthetic'}, lambda: True, lambda *args: None,
         time.monotonic() + 30, None, lambda value: None) == (
-            seed, seed_plan, seed_plan)
+            seed, seed_plan, seed_plan, (10, 10, 'skipped'))
 
     reasons, gates = [], []
     capture = SimpleNamespace(
@@ -2695,8 +2715,12 @@ def _protocol_record_request(defect, q, obs, observation, route):
         obs.append(observation(q, len(obs) + 1, frame_url=route + '/other'))
     elif defect == 'inventory-status':
         obs.append(observation(q, len(obs) + 1, status=500))
+    elif defect == 'probe-unattributable' and q['Rows'] == 100:
+        pass
     else:
         obs.append(observation(q, len(obs) + 1))
+        if defect == 'extra-request':
+            obs.append(observation(q, len(obs) + 1))
 
 
 def _protocol_marker_value(defect, total, clock, counters):
@@ -2749,6 +2773,7 @@ def _protocol_capture_fake(defect, endpoint, route, obs, reasons, masa_reports,
         _masa_direct_attempted=set(),
         _masa_direct_attempt_pages={},
         _masa_direct_attempt_totals={},
+        _masa_ignored_pages={},
         on_attachment_progress=lambda label, done, total, verified=None, *, mode=None:
             masa_reports.append((label, done, total, verified, mode)),
         _masa_progress_label=None,
@@ -2757,8 +2782,6 @@ def _protocol_capture_fake(defect, endpoint, route, obs, reasons, masa_reports,
     )
     fake._note_masa_direct_attempt = MethodType(
         DetailJsonCapture._note_masa_direct_attempt, fake)
-    fake._record_masa_direct_result = MethodType(
-        DetailJsonCapture._record_masa_direct_result, fake)
     fake._notify_attachment_progress = MethodType(
         DetailJsonCapture._notify_attachment_progress, fake)
     fake.report_masa_grid_progress = MethodType(
@@ -2961,6 +2984,7 @@ def test_acquire_masa_single_protocol_refusals_and_original_byte_gate(tmp_path, 
     'prior-result', 'prior-reason', 'locale', 'timezone', 'stale-document', 'stale-transport',
     'rows-drift', 'inventory-method', 'inventory-frame', 'inventory-status', 'grouped-marker',
     'failed-seed', 'pre-reentry-replacement', 'payload-stop', 'seed-plan-stop',
+    'probe-stopped', 'probe-unattributable',
 ])
 def test_acquire_masa_grid_protocol_refusals_and_original_byte_gate(monkeypatch, tmp_path, defect):
     """Fast protocol doubles cover every refusal boundary of acquire_masa_grid."""
@@ -2974,7 +2998,7 @@ def test_acquire_masa_grid_protocol_refusals_and_original_byte_gate(monkeypatch,
     seed = {
         'ReturnSheetRecordId': FOREIGN if defect == 'identity' else (999 if defect == 'non-str-identity' else RECORD),
         'First': 100 if defect == 'overflow' else 0,
-        'Rows': 50,
+        'Rows': 10 if defect in ('probe-stopped', 'probe-unattributable') else 50,
         'Filters': [],
         'SortField': '',
         'SortOrder': 1,
@@ -2990,15 +3014,20 @@ def test_acquire_masa_grid_protocol_refusals_and_original_byte_gate(monkeypatch,
     if defect in ('between-pages', 'marker-mismatch', 'marker-unparsed', 'marker-deadline', 'subms-deadline'):
         monkeypatch.setattr('coretax_json_capture.time', SimpleNamespace(monotonic=fake_monotonic))
 
-    def wire(first):
+    def wire(first, rows=50):
         if defect == 'empty-null':
             data = None
         elif defect == 'non-dict-row':
-            data = ['bad-row'] * min(50, total - first)
+            data = ['bad-row'] * min(rows, total - first)
         else:
-            data = [{}] * max(0, min(50, total - first))
+            data = [{}] * max(0, min(rows, total - first))
         payload = {'Data': data, 'TotalRecords': total, 'Index': 1 if defect == 'payload' else None}
         return json.dumps({'IsSuccessful': True, 'Payload': payload}).encode()
+
+    def probe_wire():
+        return json.dumps({'IsSuccessful': True, 'Payload': {
+            'Data': [{'X': 1}] * min(100, total), 'TotalRecords': total,
+            'Index': None}}).encode()
 
     def observation(q, sequence, **overrides):
         item = {
@@ -3039,9 +3068,11 @@ def test_acquire_masa_grid_protocol_refusals_and_original_byte_gate(monkeypatch,
         q = spec['body']
         _protocol_record_request(defect, q, obs, observation, route)
         fake._seen += 1
-        if defect == 'extra-request':
-            obs.append(observation(q, len(obs) + 1))
-        raw = wire(q['First']).decode()
+        if defect == 'probe-stopped':
+            return {'status': 503}
+        if defect == 'probe-unattributable' and q['Rows'] == 100:
+            return {'status': 200, 'raw': probe_wire().decode()}
+        raw = wire(q['First'], q['Rows']).decode()
         return {'status': 200, 'raw': raw + ' ' if defect == 'bytes' else raw}
 
     def take(url, q, method, deadline, check_cancel, *, after):
@@ -3052,7 +3083,9 @@ def test_acquire_masa_grid_protocol_refusals_and_original_byte_gate(monkeypatch,
             clock[0] = 31.0
         if defect == 'payload-stop' and counters['take'] >= 2:
             counters['payload_ready'] = True
-        return wire(q['First'])
+        if defect == 'probe-unattributable' and q['Rows'] == 100:
+            return probe_wire()
+        return wire(q['First'], q['Rows'])
 
     def stop(*args):
         counters['cancel'] += 1
@@ -3107,7 +3140,7 @@ def test_acquire_masa_grid_protocol_refusals_and_original_byte_gate(monkeypatch,
         'http-error', 'auth-401', 'direct-missing', 'bytes', 'final-owner', 'extra-request',
         'cleanup', 'driver-stop', 'driver-binding', 'stale-transport', 'between-pages',
         'rows-drift', 'inventory-method', 'inventory-frame', 'inventory-status', 'failed-seed',
-        'payload-stop',
+        'payload-stop', 'probe-stopped', 'probe-unattributable',
     ) else 0)
     assert counters['dispatch'] == expected_dispatch
     assert masa_reports == _expected_protocol_masa_progress(defect)
@@ -3138,7 +3171,8 @@ def test_acquire_masa_grid_protocol_refusals_and_original_byte_gate(monkeypatch,
         'stale-document': 'stale_document', 'stale-transport': 'stale_document',
         'grouped-marker': 'verified', 'failed-seed': 'verified',
         'pre-reentry-replacement': 'initial_request', 'payload-stop': 'page_payload',
-        'seed-plan-stop': 'page_plan',
+        'seed-plan-stop': 'page_plan', 'probe-stopped': 'page_size_probe',
+        'probe-unattributable': 'page_size_probe',
     }[defect]
     assert emitted[0]['masa_direct_gate'] == expected_gate
     if defect == 'cleanup':

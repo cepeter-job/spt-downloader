@@ -550,9 +550,20 @@ def _json(raw):
     return json.loads(raw, object_pairs_hook=_object_pairs, parse_constant=_reject_constant)
 
 
+class _PrivacyNestingError(ValueError):
+    """The privacy scan reached its depth limit."""
+
+
+class _EmbeddedJsonPrivacyError(ValueError):
+    """A JSON-like string could not be decoded for privacy inspection."""
+
+
 def _json_response_error_category(error, *, inspecting_privacy):
     if inspecting_privacy:
-        return 'privacy_inspection'
+        return {
+            _PrivacyNestingError: 'privacy_nesting',
+            _EmbeddedJsonPrivacyError: 'privacy_embedded_json',
+        }.get(type(error), 'privacy_inspection')
     if isinstance(error, json.JSONDecodeError):
         return 'syntax'
     if isinstance(error, UnicodeError):
@@ -637,7 +648,7 @@ def _scoped_observations(capture):
 
 def _has_secret(value, depth=0):
     if depth > 64:
-        raise ValueError('JSON nesting exceeds capture privacy inspection')
+        raise _PrivacyNestingError('JSON nesting exceeds capture privacy inspection')
     if isinstance(value, dict):
         return any(_secret_key(key) or _has_secret(item, depth + 1) for key, item in value.items())
     if isinstance(value, list):
@@ -651,7 +662,7 @@ def _has_secret(value, depth=0):
             try:
                 decoded = _json(text)
             except (ValueError, JsonSafetyError, RecursionError):
-                raise ValueError('Embedded JSON cannot be safely privacy inspected') from None
+                raise _EmbeddedJsonPrivacyError('Embedded JSON cannot be safely privacy inspected') from None
             return decoded != value and _has_secret(decoded, depth + 1)
     return False
 
@@ -3865,11 +3876,12 @@ def _masa_prepare_plan(capture, endpoint, seed, seed_raw, total, max_pages,
     seed_plan = _masa_plan(capture, seed, total, seed['Rows'], max_pages)
     if seed_plan is None:
         return None
+    seed_size = seed['Rows']
     probe_query = _masa_probe_query(
         seed, record_id, total, endpoint=endpoint, ppn_normal_vat=ppn_normal_vat)
     if (probe_query is None
             or _masa_plan(capture, seed, total, seed['Rows'], max_pages, extra=1) is None):
-        return seed, seed_plan, seed_plan
+        return seed, seed_plan, seed_plan, (seed_size, seed_size, 'skipped')
     # A larger-page plan has fewer pages than the verified seed plan, so the
     # seed-plan headroom check above also guarantees this plan fits.
     probe_plan = _masa_plan(
@@ -3878,14 +3890,16 @@ def _masa_prepare_plan(capture, endpoint, seed, seed_raw, total, max_pages,
         capture, endpoint, probe_query, seed_raw, total, spec, bound,
         guarded_evaluate, deadline, check_cancel, set_gate)
     if outcome == 'stop':
-        return None
+        return None, None, None, (seed_size, seed_size, 'stopped')
     if outcome == 'adopted':
         capture._masa_ignored_pages.setdefault(endpoint, set()).add(initial_sequence)
-        return probe_query, probe_plan, [seed, *probe_plan]
+        return probe_query, probe_plan, [seed, *probe_plan], (
+            seed_size, _MASA_PROBE_PAGE_SIZE, 'adopted')
     if sequence is None:
         return None
     capture._masa_ignored_pages.setdefault(endpoint, set()).add(sequence)
-    return seed, seed_plan, [seed, probe_query, *seed_plan[1:]]
+    return seed, seed_plan, [seed, probe_query, *seed_plan[1:]], (
+        seed_size, seed_size, 'rejected')
 
 
 def _masa_page_progress_reporter(capture, role_token):
@@ -4296,16 +4310,36 @@ class _MasaSingleMixin:
                 duration_ms=(time.monotonic() - started) * 1000)
 
 
+def _masa_grid_admission(capture, table, record, role):
+    """Return the first admission gate that refuses, or None when admitted."""
+    if role is None:
+        return 'endpoint_role'
+    if not capture.masa_api_first:
+        return 'family_opt_in'
+    if capture._result is not None or capture._reasons:
+        return 'session'
+    if record['record_id'] != capture.record_id:
+        return 'record_identity'
+    if table.page is not capture._bound:
+        return 'binding'
+    if capture._masa_document is None:
+        return 'document'
+    if getattr(capture.context, '_spt_financial_route_policy', None) != 'service_workers_blocked':
+        return 'route_policy'
+    return None
+
+
+def _masa_record_direct_result(capture, endpoint, pages, total):
+    attempt_pages = getattr(capture, '_masa_direct_attempt_pages', None)
+    if attempt_pages is not None:
+        attempt_pages[endpoint] = pages
+    attempt_totals = getattr(capture, '_masa_direct_attempt_totals', None)
+    if type(total) is int and attempt_totals is not None:
+        attempt_totals[endpoint] = total
+
+
 class _MasaGridMixin:
     """Cohesive DetailJsonCapture behavior; no instance state of its own."""
-
-    def _record_masa_direct_result(self, endpoint, pages, total):
-        attempt_pages = getattr(self, '_masa_direct_attempt_pages', None)
-        if attempt_pages is not None:
-            attempt_pages[endpoint] = pages
-        attempt_totals = getattr(self, '_masa_direct_attempt_totals', None)
-        if type(total) is int and attempt_totals is not None:
-            attempt_totals[endpoint] = total
 
     def acquire_masa_grid(self, table, record, endpoint, max_pages, check_cancel, deadline):
         """Acquire missing Masa/PPh21 grid pages from one admitted natural seed.
@@ -4326,33 +4360,17 @@ class _MasaGridMixin:
                       'pph21.direct_acquisition': 'pph21'}.get(role_event, 'unresolved')
         event_name = role_event if role_event is not None else 'masa.direct_acquisition_refused'
         owner, complete, pages, total, gate = None, False, 0, None, 'session'
+        page_size = (None, None, None)
         stale_document = False
         started = time.monotonic()
         self._cancel(check_cancel)
         try:
             self._verify_binding()
-            if role is None:
-                gate = 'endpoint_role'
-                return False
-            if not self.masa_api_first:
-                gate = 'family_opt_in'
-                return False
-            if self._result is not None or self._reasons:
-                gate = 'session'
+            refused = _masa_grid_admission(self, table, record, role)
+            if refused is not None:
+                gate = refused
                 return False
             self._note_masa_direct_attempt(endpoint)
-            if record['record_id'] != self.record_id:
-                gate = 'record_identity'
-                return False
-            if table.page is not self._bound:
-                gate = 'binding'
-                return False
-            if self._masa_document is None:
-                gate = 'document'
-                return False
-            if getattr(self.context, '_spt_financial_route_policy', None) != 'service_workers_blocked':
-                gate = 'route_policy'
-                return False
             gate = 'owner'
             owner = table.element_handle(timeout=1000)
             if owner is None:
@@ -4434,7 +4452,9 @@ class _MasaGridMixin:
                 set_gate)
             if plan_result is None:
                 return False
-            first_page, queries, expected_queries = plan_result
+            first_page, queries, expected_queries, page_size = plan_result
+            if first_page is None:
+                return False
             pages = 1
             page_total = len(queries)
             report_page_progress = _masa_page_progress_reporter(self, role_token)
@@ -4478,7 +4498,7 @@ class _MasaGridMixin:
             return False
         finally:
             self._masa_last_gate = gate
-            self._record_masa_direct_result(endpoint, pages, total)
+            _masa_record_direct_result(self, endpoint, pages, total)
             if owner is not None:
                 try:
                     owner.dispose()
@@ -4491,6 +4511,8 @@ class _MasaGridMixin:
                 masa_direct_gate=gate,
                 masa_direct_role=role_token,
                 pages=pages, total=total,
+                masa_seed_page_size=page_size[0], masa_final_page_size=page_size[1],
+                masa_page_size_probe=page_size[2],
                 duration_ms=(time.monotonic() - started) * 1000)
 
 class DetailJsonCapture(_CaptureBindingMixin, _ComponentLifetimeMixin, _L7L10BLifetimeMixin, _L10CLifetimeMixin, _ReferenceProvidersMixin, _CorporateCatalogMixin, _CaptureSealingMixin, _CaptureManifestMixin, _RequestEventsMixin, _CaptureCustodyMixin, _L9GroupMixin, _ReviewedGridMixin, _L3bPacketMixin, _L3bPaginatorMixin, _L3bPagesMixin, _MasaGridMixin, _MasaSingleMixin, _MasaSeedMixin):

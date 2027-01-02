@@ -43,9 +43,12 @@ If a detail capture reports `invalid-json`, look for `json.response_rejected`
 in the matching worker or CLI log. The warning includes `failed_endpoint_role`,
 `json_response_http_status` (an integer from 100 to 599, when available), and
 `json_response_error_category`. `strict_policy` covers duplicate keys and
-non-finite numbers. `privacy_inspection` means inspection could not finish
-after decoding. Other categories are `syntax`, `encoding`, `nesting`, and
-`decoder_value`. For PPh Badan, the endpoint role distinguishes the main
+non-finite numbers. After the outer JSON decodes, `privacy_embedded_json` means
+a JSON-like string could not be decoded for inspection. `privacy_nesting` means
+inspection reached its depth limit. `privacy_inspection` is the general
+inspection failure category and the only one older builds report for that stage.
+Other decoder categories are `syntax`, `encoding`, `nesting`, and `decoder_value`.
+For PPh Badan, the endpoint role distinguishes the main
 form, the `loadcit` route family, reviewed reference data, and TIN lookup.
 Unmatched routes use `other`. The event contains no raw response, URL or
 exception text.
@@ -65,8 +68,7 @@ API.
 The `masa.ppn_direct_acquisition`, `masa.unifikasi_direct_acquisition`, and
 `pph21.direct_acquisition` events record status (`COMPLETE`/`PARTIAL`), the
 fixed gate category `masa_direct_gate`, `masa_direct_role`
-(`ppn`/`unifikasi`/`pph21`/`unresolved`), `table_ordinal`, page count (`pages`),
-`total` if known, and `duration_ms` on the direct Masa/PPh21 path (default for
+(`ppn`/`unifikasi`/`pph21`/`unresolved`), `table_ordinal`, page count (`pages`), `total` if known, and `duration_ms` on the direct Masa/PPh21 path (default for
 new CLI `--detail-source json-first` and Desktop GUI `json-first` jobs;
 `--masa-api-first` selects the family, `--no-masa-api-first` disables it in the
 CLI). Unrecognized endpoints are no longer attributed to the PPN family: the
@@ -80,6 +82,12 @@ observer gates `masa_observer_gate`/`pph21_observer_gate` forward `budget`,
 the fixed `page_size_probe` gate. Failures releasing table handles are recorded as
 `masa.direct_grid_cleanup_failed` without changing the operation result. These
 events contain no payload, identity, or error text.
+
+The acquisition events also record `masa_seed_page_size`, `masa_final_page_size`,
+and `masa_page_size_probe` (`adopted`, `rejected`, `skipped`, or `stopped`). An
+adopted probe changes the final page size to 100, which reduces page count for
+grids with more than 10 rows; a rejected probe falls back to the seed page size
+and excludes the probe response from captured pages.
 
 <a id="akuisisi-ulang-katalog-l4-di-cli"></a>
 ## L4 catalog reacquisition in the CLI
