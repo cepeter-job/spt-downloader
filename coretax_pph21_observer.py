@@ -222,23 +222,31 @@ _REFERENCE_GET = r'''async url => {
 
 
 def _pph21_branch_requests(capture, record, scope, check_cancel):
+    """Return (requests, gate); gate is set when the observer must refuse."""
     try:
-        return _pph21_requests_or_acquire(capture, record, scope, BRANCH_SUMMARY_ENDPOINT,
+        requests = _pph21_requests_or_acquire(capture, record, scope, BRANCH_SUMMARY_ENDPOINT,
             {'ReturnSheetRecordId': record['record_id']},
             'ReturnSheetRecordId', check_cancel, grid_identity='ReturnSheetRecordId')
     except _MasaBindingUnavailable:
-        return None
+        return None, 'grid_structure'
+    if len(requests) != 1 or requests[0]['request_json'] != {'ReturnSheetRecordId': record['record_id']}:
+        return None, 'grid_structure'
+    return requests, None
 
 
 def _pph21_primary_requests(capture, record, scope, check_cancel):
+    """Return (requests, gate); gate covers binding and manual-click refusal."""
     endpoint = ORIGIN + '/returnsheet/api/prefillreturnsheet/article-2126'
     from coretax_json_capture import _masa_primary_body
     try:
-        return _pph21_requests_or_acquire(capture, record, scope, endpoint,
+        requests = _pph21_requests_or_acquire(capture, record, scope, endpoint,
             _masa_primary_body('PPh Pasal 21/26', record['record_id']),
             'RecordId', check_cancel)
     except _MasaBindingUnavailable:
-        return None
+        return None, 'request_binding'
+    if any(item['request_json'].get('onManualClick') is not False for item in requests):
+        return None, 'reference'
+    return requests, None
 
 
 def _pph21_requests_or_acquire(capture, record, scope, endpoint, body, identity, check_cancel, *, grid_identity=None):
@@ -375,11 +383,9 @@ def observe_pph21_forms(page, record, scope, capture, *, max_pages=1000, check_c
                 if not isinstance(fields, list):
                     return _field_gate(name, fields)
                 stage = 'branch_request'
-                requests = _pph21_branch_requests(capture, record, scope, check_cancel)
-                if requests is None:
-                    return _gate('grid_structure')
-                if len(requests) != 1 or requests[0]['request_json'] != {'ReturnSheetRecordId': record['record_id']}:
-                    return _gate('grid_structure')
+                requests, gate_name = _pph21_branch_requests(capture, record, scope, check_cancel)
+                if gate_name:
+                    return _gate(gate_name)
                 forms.append({'name': name, 'fields': fields, 'builds': dict(builds), **environment,
                               'tables': [{'name': 'branchid-summary', **metadata,
                                           'endpoint': BRANCH_SUMMARY_ENDPOINT, 'requests': requests,
@@ -408,11 +414,9 @@ def observe_pph21_forms(page, record, scope, capture, *, max_pages=1000, check_c
                         **physical.evaluate(TABLE.replace('GROUP', GROUP_JS)), **physical.evaluate(_INDUK_TABLE)})
                 stage = 'primary_request'
                 endpoint = ORIGIN + '/returnsheet/api/prefillreturnsheet/article-2126'
-                requests = _pph21_primary_requests(capture, record, scope, check_cancel)
-                if requests is None:
-                    return _gate('request_binding')
-                if any(item['request_json'].get('onManualClick') is not False for item in requests):
-                    return _gate('reference')
+                requests, gate_name = _pph21_primary_requests(capture, record, scope, check_cancel)
+                if gate_name:
+                    return _gate(gate_name)
                 binding['primary'] = {'endpoint': endpoint, 'requests': requests}
             else:
                 stage = 'grid_structure'
