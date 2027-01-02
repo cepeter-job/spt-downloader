@@ -1316,6 +1316,11 @@ def test_layout_b_reflows_and_keeps_stop_visible(qt):
         if artifact:
             compact = path.with_stem(path.stem + '-compact')
             assert window.grab().save(str(compact), 'PNG')
+
+        window.resize(960, 700)
+        qt.processEvents()
+        assert window.centralWidget().styleSheet() == wide_style, window.size()
+
         window.resize(420, 460)
         qt.processEvents()
         overflow = window.scroll.horizontalScrollBar()
@@ -1329,9 +1334,6 @@ def test_layout_b_reflows_and_keeps_stop_visible(qt):
             assert window.stop_button.isVisible()
             stop_position = window.stop_button.mapTo(window, window.stop_button.rect().topLeft())
             assert window.rect().contains(window.stop_button.rect().translated(stop_position))
-        window.resize(960, 700)
-        qt.processEvents()
-        assert window.centralWidget().styleSheet() == wide_style
     finally:
         window.close()
 
