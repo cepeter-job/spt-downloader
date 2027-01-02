@@ -256,8 +256,8 @@ case-year without starting a worker. The frozen report's `checks` gate includes
 
 **Pengaturan → Tema** lists **Terang**, **Gelap**, and any
 [developer-bundled themes](../pengembangan.md#add-a-desktop-theme).
-The theme field fits its labels. Settings uses compact, font-sized dropdown
-rows; the theme list scrolls when it has more than eight choices.
+The theme field fits its labels. Settings dropdowns use scrollable lists with
+rows sized from the current font. The theme list shows at most eight rows.
 **Simpan** applies the theme to the workspace and dialogs and saves it for
 the next launch.
 Missing or unrecognized choices use **Terang**. The light palette uses

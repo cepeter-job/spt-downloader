@@ -1316,11 +1316,19 @@ def test_layout_b_reflows_and_keeps_stop_visible(qt):
         if artifact:
             compact = path.with_stem(path.stem + '-compact')
             assert window.grab().save(str(compact), 'PNG')
-        window.scroll.widget().setMinimumWidth(window.width() + 100)
+        window.resize(420, 460)
         qt.processEvents()
         overflow = window.scroll.horizontalScrollBar()
         assert overflow.isVisible() and overflow.maximum() > 0
-        window.scroll.widget().setMinimumWidth(0)
+        viewport = window.scroll.viewport()
+        for key in ('kkp', 'audit_program', 'resume'):
+            button = window.editor_buttons[key]
+            window.scroll.ensureWidgetVisible(button, 0, 0)
+            bounds = button.rect().translated(button.mapTo(viewport, button.rect().topLeft()))
+            assert viewport.rect().contains(bounds), (key, bounds, viewport.size())
+            assert window.stop_button.isVisible()
+            stop_position = window.stop_button.mapTo(window, window.stop_button.rect().topLeft())
+            assert window.rect().contains(window.stop_button.rect().translated(stop_position))
         window.resize(960, 700)
         qt.processEvents()
         assert window.centralWidget().styleSheet() == wide_style
@@ -1596,13 +1604,19 @@ def test_qt_settings_theme_field_and_popup_stay_compact(qt, tmp_path, monkeypatc
         window.settings_button.click()
         dialog = window._tool_dialog
         selector = dialog.theme
-        selector.showPopup()
         qt.processEvents()
         assert selector.width() < dialog.preferences_page.width() // 2
         view = selector.view()
+        assert selector.isVisible()
+        QTest.keyClick(selector, Qt.Key.Key_F4)
+        for _ in range(100):
+            if view.isVisible():
+                break
+            QTest.qWait(20)
         assert view.isVisible()
         row_height = view.visualRect(view.currentIndex()).height()
-        assert 0 < row_height <= view.fontMetrics().height() + 12
+        assert 0 < row_height <= view.fontMetrics().height() + 12, (
+            view.sizeHintForRow(view.currentIndex().row()), view.viewport().size())
         assert view.verticalScrollBar().maximum() > 0
         QTest.keyClick(view, Qt.Key.Key_Escape)
         assert not view.isVisible()

@@ -261,12 +261,7 @@ class _WorkspaceLayout:
         if self._compact_layout:
             style += _COMPACT_STYLE
         self.centralWidget().setStyleSheet(style)
-        editors = self._editor_layout
-        columns = range(editors.count())
-        widths = [editors.itemAt(column).widget().sizeHint().width() for column in columns]
-        width = max(widths, default=0)
-        for column in columns:
-            editors.setColumnMinimumWidth(column, width)
+        self._size_editor_columns()
 
     def _reflow(self, width, height):
         self.columns.setDirection(QBoxLayout.Direction.LeftToRight if width >= _WIDE_WIDTH
@@ -277,9 +272,11 @@ class _WorkspaceLayout:
         self._compact_layout = compact
         shell = self.centralWidget()
         self._apply_workspace_styles()
-        outer = shell.layout()
+        self._reflow_workspace_spacing(shell.layout(), compact)
+        self._reflow_download_cards(compact)
+
+    def _reflow_workspace_spacing(self, outer, compact):
         shell_margins = (12, 6, 12, 6) if compact else (16, 8, 16, 8)
-        card_margins = (8, 3, 8, 3) if compact else (12, 8, 12, 8)
         outer.setContentsMargins(*shell_margins)
         outer.setSpacing(6 if compact else 8)
         self._body_layout.setSpacing(6 if compact else 12)
@@ -296,20 +293,6 @@ class _WorkspaceLayout:
                 panel.layout().setContentsMargins(12, 8, 12, 8)
         if self.upload_notice is not None:
             self.upload_notice.setVisible(not compact)
-        self._download_cards_layout.setHorizontalSpacing(4 if compact else 8)
-        self._download_cards_layout.setVerticalSpacing(2 if compact else 3)
-        for key, (heading, details) in self._download_content.items():
-            card = self.download_cards[key].layout()
-            button = self.tool_buttons[key]
-            card.setContentsMargins(*card_margins)
-            card.setSpacing(1 if compact else 4)
-            details.setVisible(not compact)
-            if compact:
-                card.removeWidget(button)
-                heading.addWidget(button, alignment=Qt.AlignmentFlag.AlignLeft)
-            else:
-                heading.removeWidget(button)
-                card.addWidget(button, alignment=Qt.AlignmentFlag.AlignLeft)
 
     def show_fitted(self):
         self.winId()
@@ -385,6 +368,27 @@ class _WorkspaceTools:
         self.upload_notice = None
         layout.addStretch()
         self.columns.addWidget(tools, 2)
+
+    def _size_editor_columns(self):
+        editors = self._editor_layout
+        columns = range(editors.count())
+        width = max((editors.itemAt(column).widget().sizeHint().width() for column in columns), default=0)
+        for column in columns:
+            editors.setColumnMinimumWidth(column, width)
+
+    def _reflow_download_cards(self, compact):
+        self._download_cards_layout.setHorizontalSpacing(4 if compact else 8)
+        self._download_cards_layout.setVerticalSpacing(2 if compact else 3)
+        card_margins = (8, 3, 8, 3) if compact else (12, 8, 12, 8)
+        for key, (heading, details) in self._download_content.items():
+            card = self.download_cards[key].layout()
+            button = self.tool_buttons[key]
+            card.setContentsMargins(*card_margins)
+            card.setSpacing(1 if compact else 4)
+            details.setVisible(not compact)
+            source, target = (card, heading) if compact else (heading, card)
+            source.removeWidget(button)
+            target.addWidget(button, alignment=Qt.AlignmentFlag.AlignLeft)
 
     def _audit_program_eligible(self):
         data = self.case_picker.currentData()
